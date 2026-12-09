@@ -1,0 +1,4 @@
+# The folder that contains the test sites and books. It is set here so that
+# the tests of every crate find it, whatever the depth of the crate's folder.
+[env]
+READKNIT_FIXTURES = { value = "fixtures", relative = true }

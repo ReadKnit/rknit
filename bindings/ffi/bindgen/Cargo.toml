@@ -1,0 +1,18 @@
+[package]
+name = "rknit-ffi-bindgen"
+description = "Generates the bindings for rknit-ffi (`cargo run -p rknit-ffi-bindgen -- generate ...`), as a separate crate so that the library does not include the generator"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/main.rs"
+
+[dependencies]
+uniffi = { version = "0.33.0", features = ["cli"] }

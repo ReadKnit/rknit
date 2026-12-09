@@ -1,0 +1,36 @@
+[package]
+name = "rknit-plugins"
+description = "ReadKnit's built-in export formats, each implemented as a plugin: EPUB, Markdown, JSONL, embedding chunks, Obsidian, TextPack, Logseq, Roam, Notion and a single HTML file"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[dependencies]
+rknit-api.workspace = true
+image.workspace = true
+regex.workspace = true
+htmlescape.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# The tests fetch the test sites into a library, then export them in every
+# format. Path-only dependencies, so the published crate does not require them.
+[dev-dependencies]
+rknit-core = { path = "../core/core" }
+rknit-sources = { path = "../sources" }
+tempfile.workspace = true
+kuchikikiki.workspace = true
+readable-rs.workspace = true
+pulldown-cmark.workspace = true
+zip.workspace = true
+walkdir.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "download_the_tutorials"
+harness = false

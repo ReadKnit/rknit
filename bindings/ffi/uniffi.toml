@@ -1,0 +1,4 @@
+[bindings.swift]
+module_name = "ReadKnit"
+ffi_module_name = "ReadKnitFFI"
+ffi_module_filename = "ReadKnitFFI"

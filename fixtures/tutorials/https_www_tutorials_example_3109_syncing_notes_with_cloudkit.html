@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>Syncing Notes with CloudKit | Tutorials Example</title>
+<meta name="description" content="Keep a note-taking app's notes in step across devices with CloudKit records and subscriptions.">
+<meta name="author" content="Ivo Petrov">
+<meta property="og:title" content="Syncing Notes with CloudKit">
+<meta property="og:site_name" content="Tutorials Example">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Syncing Notes with CloudKit", "description": "Keep a note-taking app's notes in step across devices with CloudKit records and subscriptions.", "datePublished": "2024-02-27", "author": {"@type": "Person", "name": "Ivo Petrov"}, "publisher": {"@type": "Organization", "name": "Tutorials Example"}}</script>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Tutorials Example">
+</head>
+<body class="tutorial single">
+<header class="site-header">
+<a class="logo" href="/"><img src="/assets/logo.svg" alt="Tutorials Example"></a>
+<nav class="site-nav" aria-label="Main">
+<ul>
+<li><a href="/library">Library</a></li>
+<li><a href="/paths">Learning Paths</a></li>
+<li><a href="/books">Books</a></li>
+<li><a href="/forums">Forums</a></li>
+<li><a href="/about">About</a></li>
+</ul>
+</nav>
+</header>
+<div class="layout">
+<article class="tutorial-content">
+<header class="tutorial-header">
+<h1 class="tutorial-title">Syncing Notes with CloudKit</h1>
+<p class="byline">By <a href="/u/ivo-petrov">Ivo Petrov</a> &middot; <time datetime="2024-02-27">2024-02-27</time></p>
+</header>
+<div class="tutorial-body" itemprop="articleBody">
+<p>CloudKit keeps records in the user's iCloud account, and tells your app when they change.
+This tutorial syncs a note-taking app's notes across devices with it.</p>
+<div class="toc-box" style="background:#f6f6f6;padding:8px"><p class="toc-title">Contents</p><ul><li><a href="#records">Records</a></li><li><a href="#subscriptions">Subscriptions</a></li></ul></div>
+<h2 id="records">Records</h2>
+<p>A note becomes a record with two fields:</p>
+<table class="fields" style="width:100%">
+<thead><tr><th>Field</th><th>Type</th></tr></thead>
+<tbody>
+<tr><td><code>title</code></td><td>String</td></tr>
+<tr><td><code>body</code></td><td>String</td></tr>
+</tbody>
+</table>
+<pre lang="swift">let record = CKRecord(recordType: "Note")
+record["title"] = note.title
+record["body"] = note.body
+try await database.save(record)</pre>
+<p><img src="https://media.tutorials.example/uploads/2024/03/syncing-dashboard-480x300.jpg" alt="The CloudKit console showing a Note record" width="480" height="300" class="aligncenter size-large wp-image-110" srcset="https://media.tutorials.example/uploads/2024/03/syncing-dashboard-960x600.jpg 960w, https://media.tutorials.example/uploads/2024/03/syncing-dashboard-480x300.jpg 480w" sizes="(max-width: 480px) 100vw, 480px" style="border: 1px solid #ccc;"></p>
+<h2 id="subscriptions">Subscriptions</h2>
+<p>A subscription asks the server to notify the app when a record changes. Its payload is
+JSON:</p>
+<pre lang="json">{"aps": {"content-available": 1}, "ck": {"qry": {"sid": "notes"}}}</pre>
+</div>
+</article>
+<aside class="related-tutorials">
+<h3>Related Tutorials</h3>
+<ul><li><a href="https://www.tutorials.example/3103-pinning-a-server-certificate">Pinning a Server Certificate</a></li><li><a href="https://www.tutorials.example/3108-a-first-look-at-file-providers">A First Look at File Providers</a></li><li><a href="https://www.tutorials.example/3104-a-document-based-sketchbook">A Document-Based Sketchbook</a></li></ul>
+</aside>
+</div>
+<footer class="site-footer">
+<nav aria-label="Footer">
+<a href="/about">About</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Contact</a> <a href="/jobs">Jobs</a>
+<a href="https://social.example/tutorials">Social</a>
+</nav>
+<p>Tutorials Example is a site written for ebookit's tests.</p>
+</footer>
+<script src="/assets/site.js"></script>
+</body>
+</html>

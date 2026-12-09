@@ -1,0 +1,105 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<title>What Is a Tally? - The Tally Handbook</title>
+<meta name="description" content="A handbook for tally, a small Rust library for counting what you observe.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="css/general.css">
+<link rel="stylesheet" href="css/chrome.css">
+</head>
+<body>
+<div id="body-container">
+<script>var path_to_root = "";</script>
+<nav id="sidebar" class="sidebar" aria-label="Table of contents">
+<div class="sidebar-scrollbox"></div>
+<noscript><iframe class="sidebar-iframe-outer" src="toc.html"></iframe></noscript>
+</nav>
+<script src="toc.js"></script>
+<div id="page-wrapper" class="page-wrapper">
+<div class="page">
+<div id="menu-bar" class="menu-bar">
+<div class="left-buttons"><button id="sidebar-toggle" class="icon-button" type="button" title="Toggle the contents">&#9776;</button></div>
+<h1 class="menu-title">The Tally Handbook</h1>
+<div class="right-buttons">
+<a href="print.html" title="Print this book" aria-label="Print this book">&#9113;</a>
+<a href="https://code.example/tally/handbook" title="The handbook's source" aria-label="The handbook's source">&lt;/&gt;</a>
+</div>
+</div>
+<div id="content" class="content">
+<main>
+<h1 id="what-is-a-tally"><a class="header" href="#what-is-a-tally">What Is a Tally?</a></h1>
+<p>A <em>tally</em> is a list of labels, each with the number of times it was
+seen. When a gull lands on the pier you add one to <code>gull</code>; when a
+second gull lands, the count becomes two. A tally never forgets a label once
+it has seen it, and it never counts below zero.</p>
+<p>Most programs that count things keep a map from labels to numbers and pass
+it around freely. That works until two parts of a program change the same map
+at the same time, or one part keeps reading a map another part has thrown
+away. A tally avoids both problems by following a few rules that the compiler
+checks for you.</p>
+<blockquote>
+<p>Note: the examples in this chapter count birds, because birds are easy to
+picture. Nothing in the library knows about birds; a label is any text.</p>
+</blockquote>
+<h2 id="the-counting-rules"><a class="header" href="#the-counting-rules">The Counting Rules</a></h2>
+<p>Keep these three rules in mind as you read the examples that follow:</p>
+<ul>
+<li>Each tally has one owner, the variable that holds it.</li>
+<li>There is only one owner at a time.</li>
+<li>When the owner goes out of scope, the tally and its counts are dropped.</li>
+</ul>
+<h3 id="a-tally-owns-its-counts"><a class="header" href="#a-tally-owns-its-counts">A Tally Owns Its Counts</a></h3>
+<p>The counts live on the heap, inside the tally, so a tally can grow while
+you add labels to it. The variable that holds the tally owns that memory.</p>
+<p><span class="caption">Listing 4-1: Creating a tally and counting two birds</span></p>
+<pre><code class="language-rust">fn main() {
+    let mut seen = Tally::new();
+    seen.add("gull");
+    seen.add("gull");
+    seen.add("heron");
+
+    println!("{} gulls, {} herons", seen.count("gull"), seen.count("heron"));
+}</code></pre>
+<p>The figure below shows the tally after those three calls: one label per
+row, each with its count, and the owner pointing at the whole of it.</p>
+<p><img src="img/tally04-01.svg" class="center" style="width: 60%;" alt="A tally named seen holding gull: 2 and heron: 1"></p>
+<h3 id="moving-a-tally"><a class="header" href="#moving-a-tally">Moving a Tally</a></h3>
+<p>Assigning a tally to another variable moves it. The first variable can no
+longer be used, because the counts now have a different owner:</p>
+<pre><code class="language-rust ignore does_not_compile">let first = Tally::from(["gull", "gull"]);
+let second = first;
+
+println!("{}", first.count("gull")); // error: first was moved</code></pre>
+<pre><code class="language-console">$ cargo run
+error[E0382]: borrow of moved value: `first`
+ --&gt; src/main.rs:5:20
+  |
+2 | let first = Tally::from(["gull", "gull"]);
+  |     ----- move occurs because `first` has type `Tally`
+3 | let second = first;
+  |              ----- value moved here</code></pre>
+<p>If you need two independent tallies with the same counts, call
+<code>clone</code>. Cloning copies every label and count, so it is worth doing
+only when you mean it.</p>
+<h2 id="scope-and-dropping"><a class="header" href="#scope-and-dropping">Scope and Dropping</a></h2>
+<p>A tally lives until the end of the block that owns it. At the closing
+brace, Rust calls <code>drop</code>, and the memory holding the counts is
+returned. You never free a tally yourself, and you can never use one after
+it has been freed.</p>
+</main>
+<nav class="nav-wrapper" aria-label="Page navigation">
+<a rel="prev" href="ch04-00-understanding-tallies.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter">&larr;</a>
+<a rel="next prefetch" href="ch04-02-counting-and-borrowing.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter">&rarr;</a>
+</nav>
+</div>
+</div>
+<nav class="nav-wide-wrapper" aria-label="Page navigation">
+<a rel="prev" href="ch04-00-understanding-tallies.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter">&larr;</a>
+<a rel="next prefetch" href="ch04-02-counting-and-borrowing.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter">&rarr;</a>
+</nav>
+</div>
+</div>
+<script src="book.js"></script>
+</body>
+</html>

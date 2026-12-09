@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>A First Look at File Providers | Tutorials Example</title>
+<meta name="description" content="Show files from your own service in the Files app with a File Provider extension.">
+<meta name="author" content="Hana Sato">
+<meta property="og:title" content="A First Look at File Providers">
+<meta property="og:site_name" content="Tutorials Example">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "A First Look at File Providers", "description": "Show files from your own service in the Files app with a File Provider extension.", "datePublished": "2024-02-22", "author": {"@type": "Person", "name": "Hana Sato"}, "publisher": {"@type": "Organization", "name": "Tutorials Example"}}</script>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Tutorials Example">
+</head>
+<body class="tutorial single">
+<header class="site-header">
+<a class="logo" href="/"><img src="/assets/logo.svg" alt="Tutorials Example"></a>
+<nav class="site-nav" aria-label="Main">
+<ul>
+<li><a href="/library">Library</a></li>
+<li><a href="/paths">Learning Paths</a></li>
+<li><a href="/books">Books</a></li>
+<li><a href="/forums">Forums</a></li>
+<li><a href="/about">About</a></li>
+</ul>
+</nav>
+</header>
+<div class="layout">
+<article class="tutorial-content">
+<header class="tutorial-header">
+<h1 class="tutorial-title">A First Look at File Providers</h1>
+<p class="byline">By <a href="/u/hana-sato">Hana Sato</a> &middot; <time datetime="2024-02-22">2024-02-22</time></p>
+</header>
+<div class="tutorial-body" itemprop="articleBody">
+<p>A File Provider extension lets the Files app show documents that live on your own
+service, and open them on demand. This tutorial adds one to an app.</p>
+<div class="toc-box" style="background:#f6f6f6;padding:8px"><p class="toc-title">Contents</p><ul><li><a href="#the-extension">The Extension</a></li><li><a href="#listing-items">Listing Items</a></li></ul></div>
+<h2 id="the-extension">The Extension</h2>
+<p>Add a target of type <em>File Provider Extension</em>. Xcode creates an extension class and an
+enumerator for you to fill in.</p>
+<p><img src="https://media.tutorials.example/uploads/2024/03/providers-target-480x300.png" alt="The new target sheet with File Provider Extension selected" width="480" height="300" class="aligncenter size-large wp-image-109" srcset="https://media.tutorials.example/uploads/2024/03/providers-target-960x600.png 960w, https://media.tutorials.example/uploads/2024/03/providers-target-480x300.png 480w" sizes="(max-width: 480px) 100vw, 480px" style="border: 1px solid #ccc;"></p>
+<h2 id="listing-items">Listing Items</h2>
+<pre lang="swift">func enumerateItems(for observer: NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
+    observer.didEnumerate(store.items.map(FileProviderItem.init))
+    observer.finishEnumerating(upTo: nil)
+}</pre>
+<p>The system asks for items page by page; returning <code>nil</code> says there are no more.</p>
+</div>
+</article>
+<aside class="related-tutorials">
+<h3>Related Tutorials</h3>
+<ul><li><a href="https://www.tutorials.example/3104-a-document-based-sketchbook">A Document-Based Sketchbook</a></li><li><a href="https://www.tutorials.example/3109-syncing-notes-with-cloudkit">Syncing Notes with CloudKit</a></li><li><a href="https://www.tutorials.example/3103-pinning-a-server-certificate">Pinning a Server Certificate</a></li></ul>
+</aside>
+</div>
+<footer class="site-footer">
+<nav aria-label="Footer">
+<a href="/about">About</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Contact</a> <a href="/jobs">Jobs</a>
+<a href="https://social.example/tutorials">Social</a>
+</nav>
+<p>Tutorials Example is a site written for ebookit's tests.</p>
+</footer>
+<script src="/assets/site.js"></script>
+</body>
+</html>

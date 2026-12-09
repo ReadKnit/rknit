@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>Testing View Models | Tutorials Example</title>
+<meta name="description" content="Write tests for a view model by feeding it inputs and checking the outputs it publishes.">
+<meta name="author" content="Gus Lindqvist">
+<meta property="og:title" content="Testing View Models">
+<meta property="og:site_name" content="Tutorials Example">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Testing View Models", "description": "Write tests for a view model by feeding it inputs and checking the outputs it publishes.", "datePublished": "2024-02-18", "author": {"@type": "Person", "name": "Gus Lindqvist"}, "publisher": {"@type": "Organization", "name": "Tutorials Example"}}</script>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Tutorials Example">
+</head>
+<body class="tutorial single">
+<header class="site-header">
+<a class="logo" href="/"><img src="/assets/logo.svg" alt="Tutorials Example"></a>
+<nav class="site-nav" aria-label="Main">
+<ul>
+<li><a href="/library">Library</a></li>
+<li><a href="/paths">Learning Paths</a></li>
+<li><a href="/books">Books</a></li>
+<li><a href="/forums">Forums</a></li>
+<li><a href="/about">About</a></li>
+</ul>
+</nav>
+</header>
+<div class="layout">
+<article class="tutorial-content">
+<header class="tutorial-header">
+<h1 class="tutorial-title">Testing View Models</h1>
+<p class="byline">By <a href="/u/gus-lindqvist">Gus Lindqvist</a> &middot; <time datetime="2024-02-18">2024-02-18</time></p>
+</header>
+<div class="tutorial-body" itemprop="articleBody">
+<p>A view model turns inputs into outputs, which makes it easy to test: send it inputs and
+check what it publishes. This tutorial tests the metronome's view model that way.</p>
+<div class="toc-box" style="background:#f6f6f6;padding:8px"><p class="toc-title">Contents</p><ul><li><a href="#a-first-test">A First Test</a></li><li><a href="#waiting-for-values">Waiting for Values</a></li></ul></div>
+<h2 id="a-first-test">A First Test</h2>
+<pre lang="swift">func testTheTempoStartsAtNinety() {
+    let model = MetronomeViewModel()
+    XCTAssertEqual(model.tempo, 90)
+}</pre>
+<h2 id="waiting-for-values">Waiting for Values</h2>
+<p>Values that arrive later need an expectation. The output of a run looks like this:</p>
+<pre lang="none">Test Suite 'MetronomeTests' passed.
+     Executed 2 tests, with 0 failures in 0.512 seconds</pre>
+<p><img src="https://media.tutorials.example/uploads/2024/03/testing-navigator-480x300.png" alt="The test navigator with two passing tests" width="480" height="300" class="aligncenter size-large wp-image-108" srcset="https://media.tutorials.example/uploads/2024/03/testing-navigator-960x600.png 960w, https://media.tutorials.example/uploads/2024/03/testing-navigator-480x300.png 480w" sizes="(max-width: 480px) 100vw, 480px" style="border: 1px solid #ccc;"></p>
+<p>Keep each test about one behaviour, and name it after that behaviour.</p>
+</div>
+</article>
+<aside class="related-tutorials">
+<h3>Related Tutorials</h3>
+<ul><li><a href="https://www.tutorials.example/3101-building-a-metronome-with-combine">Building a Metronome with Combine</a></li><li><a href="https://www.tutorials.example/3106-getting-started-with-swift-packages">Getting Started with Swift Packages</a></li><li><a href="https://www.tutorials.example/3102-a-tree-of-recipes-in-swift">A Tree of Recipes in Swift</a></li></ul>
+</aside>
+</div>
+<footer class="site-footer">
+<nav aria-label="Footer">
+<a href="/about">About</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Contact</a> <a href="/jobs">Jobs</a>
+<a href="https://social.example/tutorials">Social</a>
+</nav>
+<p>Tutorials Example is a site written for ebookit's tests.</p>
+</footer>
+<script src="/assets/site.js"></script>
+</body>
+</html>

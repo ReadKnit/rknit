@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scoring Attention · Notes Example</title>
+<meta name="author" content="Kit Navarro">
+<meta name="description" content="Scoring Attention, a note written for ebookit's tests.">
+</head>
+<body>
+<header class="site"><a href="/">Notes Example</a> <nav><a href="/posts/">Posts</a> <a href="/wiki/">Wiki</a> <a href="/about">About</a></nav></header>
+<main class="page-content">
+<article class="post">
+<header class="post-header"><h1 class="post-title">Scoring Attention</h1><p class="post-meta">Kit Navarro</p></header>
+<div class="post-content">
+<p>Attention lets a model weigh every earlier token when it builds the next one. For one
+query <mjx-container class="MathJax CtxtMenu_Attached_0" jax="CHTML" tabindex="0" style="font-size: 101.6%; position: relative;">
+  <mjx-math class="MJX-TEX" aria-hidden="true">
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c71 TEX-I"></mjx-c></mjx-mi>
+  </mjx-math>
+  <mjx-assistive-mml unselectable="on" display="inline"><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>q</mi></math></mjx-assistive-mml>
+</mjx-container> and the keys <mjx-container class="MathJax CtxtMenu_Attached_0" jax="CHTML" tabindex="0" style="font-size: 101.6%; position: relative;">
+  <mjx-math class="MJX-TEX" aria-hidden="true">
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c6B TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c69 TEX-I"></mjx-c></mjx-mi>
+  </mjx-math>
+  <mjx-assistive-mml unselectable="on" display="inline"><math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>k</mi><mi>i</mi></msub></math></mjx-assistive-mml>
+</mjx-container> of the earlier tokens, the score of token
+<mjx-container class="MathJax CtxtMenu_Attached_0" jax="CHTML" tabindex="0" style="font-size: 101.6%; position: relative;">
+  <mjx-math class="MJX-TEX" aria-hidden="true">
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c78 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c69 TEX-I"></mjx-c></mjx-mi>
+  </mjx-math>
+  <mjx-assistive-mml unselectable="on" display="inline"><math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>x</mi><mi>i</mi></msub></math></mjx-assistive-mml>
+</mjx-container> is a scaled dot product:</p>
+<mjx-container class="MathJax CtxtMenu_Attached_0" jax="CHTML" display="true" width="full" tabindex="0" style="font-size: 101.6%; position: relative;">
+  <mjx-math class="MJX-TEX" aria-hidden="true">
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c73 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c69 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c66 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c72 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c61 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c63 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c71 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c63 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c64 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c6F TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c74 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c6B TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c69 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c73 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c71 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c72 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c74 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c64 TEX-I"></mjx-c></mjx-mi>
+  </mjx-math>
+  <mjx-assistive-mml unselectable="on" display="block"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><msub><mi>s</mi><mi>i</mi></msub><mo>=</mo><mfrac><mrow><mi>q</mi><mo>⋅</mo><msub><mi>k</mi><mi>i</mi></msub></mrow><msqrt><mi>d</mi></msqrt></mfrac></math></mjx-assistive-mml>
+</mjx-container>
+<p>Dividing by <mjx-container class="MathJax CtxtMenu_Attached_0" jax="CHTML" tabindex="0" style="font-size: 101.6%; position: relative;">
+  <mjx-math class="MJX-TEX" aria-hidden="true">
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c73 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c71 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c72 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c74 TEX-I"></mjx-c></mjx-mi>
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c64 TEX-I"></mjx-c></mjx-mi>
+  </mjx-math>
+  <mjx-assistive-mml unselectable="on" display="inline"><math xmlns="http://www.w3.org/1998/Math/MathML"><msqrt><mi>d</mi></msqrt></math></mjx-assistive-mml>
+</mjx-container>, where <mjx-container class="MathJax CtxtMenu_Attached_0" jax="CHTML" tabindex="0" style="font-size: 101.6%; position: relative;">
+  <mjx-math class="MJX-TEX" aria-hidden="true">
+    <mjx-mi class="mjx-i"><mjx-c class="mjx-c64 TEX-I"></mjx-c></mjx-mi>
+  </mjx-math>
+  <mjx-assistive-mml unselectable="on" display="inline"><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>d</mi></math></mjx-assistive-mml>
+</mjx-container> is the length of the vectors, keeps the scores from
+growing with the size of the model. Without it, a few scores would dwarf the rest, and the
+softmax over them would put almost all the weight on one token.</p>
+<p>The scores are only compared with each other, so adding the same constant to all of them
+changes nothing; only their differences matter.</p>
+</div>
+</article>
+</main>
+<footer class="site-footer"><p>Notes Example is a site written for ebookit's tests.</p></footer>
+</body>
+</html>

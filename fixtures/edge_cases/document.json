@@ -1,0 +1,695 @@
+{
+ "details": {
+  "title": " a/b: \"Edge\" | Book… ",
+  "author": " Jo_e * ",
+  "publisher": "Pub & Co",
+  "description": "#1. *desc* &amp; x",
+  "lang_code": "en"
+ },
+ "identifier": "x",
+ "date": {
+  "day": 1,
+  "month": 2,
+  "year": 2020
+ },
+ "assets": [
+  {
+   "path": "Images/chart.png",
+   "mime_type": "PNG",
+   "data": [
+    137,
+    80,
+    78,
+    71,
+    13,
+    10,
+    26,
+    10
+   ]
+  },
+  {
+   "path": "Other/chart.png",
+   "mime_type": "PNG",
+   "data": [
+    137,
+    80,
+    78,
+    71,
+    13,
+    10,
+    26,
+    10
+   ]
+  },
+  {
+   "path": "More/chart.png",
+   "mime_type": "PNG",
+   "data": [
+    137,
+    80,
+    78,
+    71,
+    13,
+    10,
+    26,
+    10
+   ]
+  },
+  {
+   "path": "Images/noext",
+   "mime_type": "PNG",
+   "data": [
+    137,
+    80,
+    78,
+    71,
+    13,
+    10,
+    26,
+    10
+   ]
+  },
+  {
+   "path": "X/noext",
+   "mime_type": "PNG",
+   "data": [
+    137,
+    80,
+    78,
+    71,
+    13,
+    10,
+    26,
+    10
+   ]
+  }
+ ],
+ "missing": [
+  {
+   "address": "https://site.example/gone",
+   "kind": "page",
+   "reason": "Timed *out*"
+  }
+ ],
+ "sections": [
+  {
+   "title": "  ",
+   "attribution": {
+    "source": " https://site.example/intro ",
+    "author": "",
+    "site": "",
+    "published": "",
+    "description": "",
+    "language": ""
+   },
+   "blocks": [
+    {
+     "type": "heading",
+     "level": 1,
+     "id": "top",
+     "anchors": [
+      "pre",
+      "unl"
+     ],
+     "content": [
+      {
+       "type": "text",
+       "text": "Top "
+      },
+      {
+       "type": "line_break"
+      },
+      {
+       "type": "text",
+       "text": " two"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "Links: "
+      },
+      {
+       "type": "link",
+       "href": "https://site.example/part2#metrics",
+       "content": [
+        {
+         "type": "text",
+         "text": "M"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "link",
+       "href": "https://site.example/part2#caf%C3%A9%E2%82",
+       "content": [
+        {
+         "type": "text",
+         "text": "bad"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "link",
+       "href": "https://site.example/part2",
+       "content": [
+        {
+         "type": "text",
+         "text": "p2"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "link",
+       "href": "https://site.example/intro#%20top",
+       "content": [
+        {
+         "type": "text",
+         "text": "self"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "link",
+       "href": "https://site.example/intro#pre",
+       "content": [
+        {
+         "type": "text",
+         "text": "pre"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "link",
+       "href": "__sec_9__#zz",
+       "content": [
+        {
+         "type": "text",
+         "text": "weird"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "link",
+       "href": "https://elsewhere.org/a (b)",
+       "content": [
+        {
+         "type": "image",
+         "source": {
+          "type": "asset",
+          "path": "Other/chart.png"
+         },
+         "alt": "A_b"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "1) not list"
+      },
+      {
+       "type": "line_break"
+      },
+      {
+       "type": "text",
+       "text": "- dash"
+      },
+      {
+       "type": "line_break"
+      },
+      {
+       "type": "text",
+       "text": "==="
+      },
+      {
+       "type": "line_break"
+      },
+      {
+       "type": "text",
+       "text": "# h"
+      },
+      {
+       "type": "line_break"
+      },
+      {
+       "type": "text",
+       "text": "+"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "code",
+       "text": "a`b"
+      },
+      {
+       "type": "code",
+       "text": "<&>\"'"
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "code",
+       "text": "`x`"
+      },
+      {
+       "type": "styled",
+       "style": "strong",
+       "content": [
+        {
+         "type": "code",
+         "text": "in"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "math",
+       "mathml": "",
+       "tex": " x  ^2 \n y",
+       "text": "x2",
+       "display": false
+      },
+      {
+       "type": "math",
+       "mathml": "",
+       "text": "plain_x",
+       "display": true
+      },
+      {
+       "type": "math",
+       "mathml": "",
+       "tex": "z",
+       "text": "z",
+       "display": true
+      }
+     ]
+    },
+    {
+     "type": "list",
+     "ordered": true,
+     "start": 3,
+     "id": "lst",
+     "items": [
+      [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "one"
+         }
+        ]
+       },
+       {
+        "type": "list",
+        "ordered": false,
+        "start": 1,
+        "items": [
+         [
+          {
+           "type": "paragraph",
+           "content": [
+            {
+             "type": "text",
+             "text": "in"
+            }
+           ]
+          }
+         ],
+         [
+          {
+           "type": "paragraph",
+           "content": [
+            {
+             "type": "text",
+             "text": "in2"
+            }
+           ]
+          },
+          {
+           "type": "code",
+           "language": "js",
+           "text": "\n\nx\n```\n"
+          }
+         ]
+        ]
+       }
+      ],
+      [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "two"
+         }
+        ]
+       },
+       {
+        "type": "quote",
+        "blocks": [
+         {
+          "type": "paragraph",
+          "content": [
+           {
+            "type": "text",
+            "text": "q1"
+           }
+          ]
+         },
+         {
+          "type": "paragraph",
+          "content": [
+           {
+            "type": "text",
+            "text": "q2"
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      []
+     ]
+    },
+    {
+     "type": "quote",
+     "id": "metrics",
+     "blocks": [
+      {
+       "type": "heading",
+       "level": 4,
+       "content": [
+        {
+         "type": "text",
+         "text": "deep"
+        }
+       ]
+      },
+      {
+       "type": "rule"
+      }
+     ]
+    },
+    {
+     "type": "code",
+     "id": "metrics",
+     "language": "",
+     "text": "x\r\ny"
+    },
+    {
+     "type": "definitions",
+     "entries": [
+      {
+       "type": "term",
+       "content": [
+        {
+         "type": "text",
+         "text": "T"
+        },
+        {
+         "type": "line_break"
+        },
+        {
+         "type": "text",
+         "text": "U"
+        }
+       ]
+      },
+      {
+       "type": "description",
+       "blocks": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "d"
+          }
+         ]
+        },
+        {
+         "type": "list",
+         "ordered": false,
+         "start": 1,
+         "items": [
+          [
+           {
+            "type": "paragraph",
+            "content": [
+             {
+              "type": "text",
+              "text": "l"
+             }
+            ]
+           }
+          ]
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "table",
+     "caption": [
+      {
+       "type": "text",
+       "text": "Cap"
+      }
+     ],
+     "rows": [
+      [
+       {
+        "header": true,
+        "content": [
+         {
+          "type": "text",
+          "text": "a|b"
+         }
+        ]
+       },
+       {
+        "header": true,
+        "content": [
+         {
+          "type": "text",
+          "text": "c"
+         },
+         {
+          "type": "line_break"
+         },
+         {
+          "type": "text",
+          "text": "d"
+         }
+        ]
+       }
+      ],
+      [
+       {
+        "header": false,
+        "content": [
+         {
+          "type": "text",
+          "text": "only"
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "caption": [],
+     "rows": []
+    },
+    {
+     "type": "table",
+     "caption": [],
+     "rows": [
+      []
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "img "
+      },
+      {
+       "type": "image",
+       "source": {
+        "type": "remote",
+        "url": "https://x.org/i (1).png"
+       },
+       "alt": ""
+      },
+      {
+       "type": "image",
+       "source": {
+        "type": "asset",
+        "path": "X/noext"
+       },
+       "alt": "n"
+      },
+      {
+       "type": "anchor",
+       "id": "m2"
+      },
+      {
+       "type": "anchor",
+       "id": "x"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "id": "emptyp",
+     "content": []
+    },
+    {
+     "type": "rule",
+     "id": "metrics"
+    }
+   ],
+   "sections": [
+    {
+     "title": "Part 2",
+     "attribution": {
+      "source": "https://site.example/part2",
+      "author": " Ann ",
+      "site": "",
+      "published": "2019-09-02T12:00Z",
+      "description": "",
+      "language": ""
+     },
+     "blocks": [
+      {
+       "type": "heading",
+       "level": 2,
+       "id": "metrics",
+       "content": [
+        {
+         "type": "text",
+         "text": "Metrics"
+        }
+       ]
+      },
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "anchor",
+         "id": "caf---"
+        },
+        {
+         "type": "anchor",
+         "id": "id--top"
+        }
+       ]
+      }
+     ],
+     "sections": []
+    }
+   ]
+  },
+  {
+   "title": "Gone",
+   "attribution": {
+    "source": "https://site.example/gone",
+    "author": "",
+    "site": "",
+    "published": "2019-13-02",
+    "description": "",
+    "language": ""
+   },
+   "blocks": [],
+   "sections": []
+  },
+  {
+   "title": "Again",
+   "attribution": {
+    "source": "https://site.example/part2#x",
+    "author": "",
+    "site": "",
+    "published": "Last week",
+    "description": "",
+    "language": ""
+   },
+   "blocks": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "link",
+       "href": "https://site.example/part2#m2",
+       "content": [
+        {
+         "type": "text",
+         "text": "m2"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "sections": []
+  },
+  {
+   "title": "Mailto",
+   "attribution": {
+    "source": "mailto:a@b.c",
+    "author": "",
+    "site": "",
+    "published": "  ",
+    "description": "",
+    "language": ""
+   },
+   "blocks": [],
+   "sections": []
+  }
+ ]
+}

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>A Document-Based Sketchbook | Tutorials Example</title>
+<meta name="description" content="Build a sketchbook app whose drawings are documents the system can open, save and share.">
+<meta name="author" content="Dana Ruiz">
+<meta property="og:title" content="A Document-Based Sketchbook">
+<meta property="og:site_name" content="Tutorials Example">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "A Document-Based Sketchbook", "description": "Build a sketchbook app whose drawings are documents the system can open, save and share.", "datePublished": "2024-03-12", "author": {"@type": "Person", "name": "Dana Ruiz"}, "publisher": {"@type": "Organization", "name": "Tutorials Example"}}</script>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Tutorials Example">
+</head>
+<body class="tutorial single">
+<header class="site-header">
+<a class="logo" href="/"><img src="/assets/logo.svg" alt="Tutorials Example"></a>
+<nav class="site-nav" aria-label="Main">
+<ul>
+<li><a href="/library">Library</a></li>
+<li><a href="/paths">Learning Paths</a></li>
+<li><a href="/books">Books</a></li>
+<li><a href="/forums">Forums</a></li>
+<li><a href="/about">About</a></li>
+</ul>
+</nav>
+</header>
+<div class="layout">
+<article class="tutorial-content">
+<header class="tutorial-header">
+<h1 class="tutorial-title">A Document-Based Sketchbook</h1>
+<p class="byline">By <a href="/u/dana-ruiz">Dana Ruiz</a> &middot; <time datetime="2024-03-12">2024-03-12</time></p>
+</header>
+<div class="tutorial-body" itemprop="articleBody">
+<p>Document-based apps get a lot for free: the system shows a browser of your files, saves
+them as the user draws, and offers to share them. In this tutorial you turn a sketchbook into
+one. The same documents can later be offered to other apps through a file provider, as
+<a href="https://www.tutorials.example/3108-a-first-look-at-file-providers">a first look at file providers</a> shows.</p>
+<div class="toc-box" style="background:#f6f6f6;padding:8px"><p class="toc-title">Contents</p><ul><li><a href="#the-document-type">The Document Type</a></li><li><a href="#saving-a-drawing">Saving a Drawing</a></li></ul></div>
+<h2 id="the-document-type">The Document Type</h2>
+<p>Declare a type for sketches in <em>Info.plist</em>, then make the document read and write
+it:</p>
+<pre lang='swift"'>struct Sketch: FileDocument {
+    static var readableContentTypes: [UTType] { [.sketch] }
+
+    var strokes: [Stroke] = []
+
+    init(configuration: ReadConfiguration) throws {
+        let data = configuration.file.regularFileContents ?? Data()
+        strokes = try JSONDecoder().decode([Stroke].self, from: data)
+    }
+}</pre>
+<p><img src="https://media.tutorials.example/uploads/2024/03/sketchbook-browser-480x300.jpg" alt="The document browser showing three sketches" width="480" height="300" class="aligncenter size-large wp-image-104" srcset="https://media.tutorials.example/uploads/2024/03/sketchbook-browser-960x600.jpg 960w, https://media.tutorials.example/uploads/2024/03/sketchbook-browser-480x300.jpg 480w" sizes="(max-width: 480px) 100vw, 480px" style="border: 1px solid #ccc;"></p>
+<x-callout class="tip"><p>Tip: give the type an identifier you own, such as
+<code>com.example.sketch</code>, so it never clashes with another app's.</p></x-callout>
+<h2 id="saving-a-drawing">Saving a Drawing</h2>
+<p>Writing is the reverse of reading: encode the strokes and hand back a file wrapper.</p>
+<pre lang="swift">func fileWrapper(configuration: WriteConfiguration) throws -&gt; FileWrapper {
+    FileWrapper(regularFileWithContents: try JSONEncoder().encode(strokes))
+}</pre>
+<p>Run the app, draw something, and press <kbd>Command</kbd>-<kbd>S</kbd>: there is nothing to
+save, because the document saved itself as you drew.</p>
+<p><img src="https://media.tutorials.example/uploads/2024/03/sketchbook-drawing.gif" alt="A stroke being drawn and saved" width="480" height="300" class="aligncenter size-large wp-image-105" style="border: 1px solid #ccc;"></p>
+</div>
+</article>
+<aside class="related-tutorials">
+<h3>Related Tutorials</h3>
+<ul><li><a href="https://www.tutorials.example/3108-a-first-look-at-file-providers">A First Look at File Providers</a></li><li><a href="https://www.tutorials.example/3109-syncing-notes-with-cloudkit">Syncing Notes with CloudKit</a></li><li><a href="https://www.tutorials.example/3110-drawing-a-pie-chart">Drawing a Pie Chart</a></li></ul>
+</aside>
+</div>
+<footer class="site-footer">
+<nav aria-label="Footer">
+<a href="/about">About</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Contact</a> <a href="/jobs">Jobs</a>
+<a href="https://social.example/tutorials">Social</a>
+</nav>
+<p>Tutorials Example is a site written for ebookit's tests.</p>
+</footer>
+<script src="/assets/site.js"></script>
+</body>
+</html>

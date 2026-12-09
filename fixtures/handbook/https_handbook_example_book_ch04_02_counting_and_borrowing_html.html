@@ -1,0 +1,94 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<title>Counting and Borrowing - The Tally Handbook</title>
+<meta name="description" content="A handbook for tally, a small Rust library for counting what you observe.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="css/general.css">
+<link rel="stylesheet" href="css/chrome.css">
+</head>
+<body>
+<div id="body-container">
+<script>var path_to_root = "";</script>
+<nav id="sidebar" class="sidebar" aria-label="Table of contents">
+<div class="sidebar-scrollbox"></div>
+<noscript><iframe class="sidebar-iframe-outer" src="toc.html"></iframe></noscript>
+</nav>
+<script src="toc.js"></script>
+<div id="page-wrapper" class="page-wrapper">
+<div class="page">
+<div id="menu-bar" class="menu-bar">
+<div class="left-buttons"><button id="sidebar-toggle" class="icon-button" type="button" title="Toggle the contents">&#9776;</button></div>
+<h1 class="menu-title">The Tally Handbook</h1>
+<div class="right-buttons">
+<a href="print.html" title="Print this book" aria-label="Print this book">&#9113;</a>
+<a href="https://code.example/tally/handbook" title="The handbook's source" aria-label="The handbook's source">&lt;/&gt;</a>
+</div>
+</div>
+<div id="content" class="content">
+<main>
+<h1 id="counting-and-borrowing"><a class="header" href="#counting-and-borrowing">Counting and Borrowing</a></h1>
+<p>Passing a tally to a function moves it, which is rarely what you want: the
+function would own the counts, and the caller would have to take them back.
+Instead, a function can <em>borrow</em> a tally. A borrow is a reference that
+lets the function read, or change, the tally while the caller keeps owning it.
+The owner, as
+<a href="ch04-01-what-is-a-tally.html#a-tally-owns-its-counts">a tally owns its counts</a>
+explains, stays the same throughout.</p>
+<h2 id="borrowing-a-tally"><a class="header" href="#borrowing-a-tally">Borrowing a Tally</a></h2>
+<p><span class="caption">Listing 4-2: A function that reads a tally without taking it</span></p>
+<pre><code class="language-rust">fn busiest(tally: &amp;Tally) -&gt; Option&lt;&amp;str&gt; {
+    tally
+        .labels()
+        .max_by_key(|label| tally.count(label))
+}
+
+fn main() {
+    let seen = Tally::from(["gull", "gull", "heron"]);
+    println!("{:?}", busiest(&amp;seen));
+    println!("still ours: {}", seen.total());
+}</code></pre>
+<p>The ampersand in <code>&amp;seen</code> creates a reference. The function
+receives <code>&amp;Tally</code>, reads through it, and when it returns the
+borrow ends. The figure shows the reference pointing at the tally that
+<code>main</code> still owns.</p>
+<p><img src="img/tally04-02.svg" alt="A reference from busiest to the tally owned by main"></p>
+<h3 id="changing-through-a-borrow"><a class="header" href="#changing-through-a-borrow">Changing Through a Borrow</a></h3>
+<p>To let a function add to a tally, lend it mutably with <code>&amp;mut</code>:</p>
+<pre><code class="language-rust">fn record_morning(tally: &amp;mut Tally) {
+    for bird in ["gull", "tern", "gull"] {
+        tally.add(bird);
+    }
+}</code></pre>
+<h2 id="the-borrow-rules"><a class="header" href="#the-borrow-rules">The Borrow Rules</a></h2>
+<p>At any moment you may have either one mutable reference to a tally, or any
+number of shared ones, but never both. A reference must also never outlive
+the tally it points at. These two rules are what make it safe to count from
+several places in one program.</p>
+<h3 id="two-writers"><a class="header" href="#two-writers">Two Writers at Once</a></h3>
+<p>This code fails to compile, because it tries to lend the same tally
+mutably twice:</p>
+<pre><code class="language-rust ignore does_not_compile">let mut seen = Tally::new();
+let a = &amp;mut seen;
+let b = &amp;mut seen; // error: second mutable borrow
+a.add("gull");
+b.add("tern");</code></pre>
+<p>Split the work so that one borrow ends before the next begins, and the
+compiler is satisfied.</p>
+</main>
+<nav class="nav-wrapper" aria-label="Page navigation">
+<a rel="prev" href="ch04-01-what-is-a-tally.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter">&larr;</a>
+<a rel="next prefetch" href="ch04-03-windows.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter">&rarr;</a>
+</nav>
+</div>
+</div>
+<nav class="nav-wide-wrapper" aria-label="Page navigation">
+<a rel="prev" href="ch04-01-what-is-a-tally.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter">&larr;</a>
+<a rel="next prefetch" href="ch04-03-windows.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter">&rarr;</a>
+</nav>
+</div>
+</div>
+<script src="book.js"></script>
+</body>
+</html>

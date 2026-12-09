@@ -1,0 +1,41 @@
+[package]
+name = "rknit"
+description = "The `rknit` command-line program for ReadKnit, which also runs as a Model Context Protocol server for assistants (`rknit mcp`) and as a native messaging host for a browser extension (`rknit browser-host`)"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[[bin]]
+name = "rknit"
+path = "src/main.rs"
+# The program has no API to document.
+doc = false
+
+[dependencies]
+rknit-core.workspace = true
+rknit-plugins.workspace = true
+clap = { version = "4.5", features = ["derive"] }
+serde.workspace = true
+serde_json.workspace = true
+# The official Rust SDK for the Model Context Protocol: the server, its tool
+# macros, and the stdio transport.
+rmcp = { version = "3.12.0", default-features = false, features = ["server", "macros", "transport-io"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+# Native messaging messages are JSON, so the bytes they carry are
+# base64-encoded.
+base64.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+zip.workspace = true
+# A test talks to the server over an in-memory pipe.
+tokio = { version = "1", features = ["io-util", "macros"] }
+# `fixtures/test_sites.rs`, which the tests include, uses these two crates
+# directly.
+rknit-api.workspace = true
+rknit-sources.workspace = true

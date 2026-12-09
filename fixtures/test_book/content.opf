@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="En">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="bookid">unique_id</dc:identifier>
+    <dc:title>My Awesome Generated Epub</dc:title>
+    <dc:creator id="creator">Ahmed Ali</dc:creator>
+    <meta refines="#creator" property="role" scheme="marc:relators">aut</meta>
+    <dc:publisher>Ahmed Ali</dc:publisher>
+    <dc:date>2019-06-30</dc:date>
+    <dc:language>En</dc:language>
+    <meta property="dcterms:modified">2019-06-30T00:00:00Z</meta>
+    <meta name="cover" content="cover-image" />
+  </metadata>
+
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav" />
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml" />
+    
+	<item id="entry-1" href="Texts/file-1.html" media-type="application/xhtml+xml" />
+	<item id="entry-2" href="Texts/file-2.html" media-type="application/xhtml+xml" />
+	<item id="entry-3" href="Texts/file-3.html" media-type="application/xhtml+xml" />
+	<item id="entry-4" href="Texts/file-4.html" media-type="application/xhtml+xml" />
+	<item id="entry-5" href="Texts/file-5.html" media-type="application/xhtml+xml" />
+	<item id="entry-6" href="Texts/file-6.html" media-type="application/xhtml+xml" />
+	<item id="entry-7" href="Texts/file-7.html" media-type="application/xhtml+xml" />
+	<item id="cover-image" href="images/book.png" media-type="image/png" properties="cover-image" />
+	<item id="reader-css" href="Styles/reader.css" media-type="text/css" />
+	<item id="book-css" href="Styles/book_stylesheet.css" media-type="text/css" />
+	<item id="entry-8" href="images/figure.png" media-type="image/png" />
+  </manifest>
+  <spine toc="ncx">
+    
+	<itemref idref="entry-1" />
+	<itemref idref="entry-2" />
+	<itemref idref="entry-3" />
+	<itemref idref="entry-4" />
+	<itemref idref="entry-5" />
+	<itemref idref="entry-6" />
+	<itemref idref="entry-7" />
+  </spine>
+
+</package>

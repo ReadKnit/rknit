@@ -1,0 +1,21 @@
+[package]
+name = "rknit-api"
+description = "The interfaces between ReadKnit's parts: the content IR, the contract that a source and a renderer implement, and the plugin contract"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[dependencies]
+serde.workspace = true
+serde_bytes.workspace = true
+url.workspace = true
+percent-encoding.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

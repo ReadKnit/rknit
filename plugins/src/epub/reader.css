@@ -1,0 +1,206 @@
+/* The stylesheet every exported book is read with.
+   It styles elements, not the source site's classes, and leaves the font
+   family, size and page colours to the reader app so its own settings keep
+   working. The few colours it sets (links, code and table backgrounds,
+   rules) have a dark counterpart at the end of the file, used when the
+   reader is in dark mode. */
+
+html {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0 5%;
+  line-height: 1.5;
+  text-align: left;
+  word-wrap: break-word;
+}
+
+/* Headings */
+h1, h2, h3, h4, h5, h6 {
+  line-height: 1.25;
+  margin: 1.6em 0 0.6em 0;
+  font-weight: bold;
+  text-align: left;
+  page-break-after: avoid;
+  page-break-inside: avoid;
+}
+/* A heading that links to itself, as many sites write them, reads as a heading */
+h1 a, h2 a, h3 a, h4 a, h5 a, h6 a {
+  color: inherit;
+  text-decoration: none;
+}
+h1 { font-size: 1.6em; }
+h2 { font-size: 1.35em; }
+h3 { font-size: 1.15em; }
+h4 { font-size: 1em; }
+h5 { font-size: 0.9em; }
+h6 { font-size: 0.85em; font-style: italic; }
+
+/* What the exporter puts at the top of each chapter */
+h1.title_head {
+  font-size: 1.8em;
+  margin: 1em 0 0.3em 0;
+  page-break-before: always;
+}
+.source_host, .credits {
+  font-size: 0.8em;
+  color: #666666;
+  margin: 0 0 0.2em 0;
+}
+.credits {
+  margin-bottom: 2em;
+}
+.failed_page {
+  padding: 0.6em 0.8em;
+  border-left: 3px solid #c0392b;
+  background: rgba(192, 57, 43, 0.08);
+}
+.credits .author {
+  font-style: italic;
+}
+
+/* Text */
+p {
+  margin: 0 0 0.9em 0;
+  orphans: 2;
+  widows: 2;
+}
+a {
+  color: #1a5fb4;
+  text-decoration: underline;
+}
+sub, sup {
+  font-size: 0.75em;
+  line-height: 0;
+}
+hr {
+  border: 0;
+  border-top: 1px solid #b0b0b0;
+  margin: 2em 15%;
+}
+
+/* Quotes */
+blockquote {
+  margin: 1em 0 1em 0.5em;
+  padding: 0.1em 0 0.1em 1em;
+  border-left: 3px solid #b0b0b0;
+  font-style: italic;
+}
+blockquote p {
+  margin-bottom: 0.5em;
+}
+
+/* Lists */
+ul, ol {
+  margin: 0 0 0.9em 0;
+  padding-left: 1.6em;
+}
+li {
+  margin: 0.25em 0;
+}
+li p {
+  margin-bottom: 0.4em;
+}
+ul ul, ul ol, ol ul, ol ol {
+  margin-bottom: 0;
+}
+dt {
+  font-weight: bold;
+  margin-top: 0.8em;
+}
+dd {
+  margin: 0.2em 0 0.6em 1.5em;
+}
+
+/* Code */
+code, kbd, samp, tt, pre {
+  font-family: "Menlo", "Consolas", "DejaVu Sans Mono", "Courier New", monospace;
+  font-size: 0.85em;
+}
+code, samp, tt {
+  background-color: #f2f2f2;
+  padding: 0.05em 0.25em;
+}
+kbd {
+  border: 1px solid #b0b0b0;
+  padding: 0 0.3em;
+}
+pre {
+  background-color: #f2f2f2;
+  border-left: 3px solid #b0b0b0;
+  margin: 1em 0;
+  padding: 0.7em 0.9em;
+  line-height: 1.35;
+  text-align: left;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+pre code {
+  background-color: transparent;
+  padding: 0;
+  font-size: 1em;
+}
+
+/* Images */
+img {
+  max-width: 100%;
+  height: auto;
+}
+p img, div img {
+  page-break-inside: avoid;
+}
+
+/* Tables */
+table {
+  border-collapse: collapse;
+  margin: 1em 0;
+  width: 100%;
+  font-size: 0.9em;
+}
+caption {
+  font-style: italic;
+  margin-bottom: 0.4em;
+  text-align: left;
+}
+th, td {
+  border: 1px solid #b0b0b0;
+  padding: 0.35em 0.5em;
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  background-color: #f2f2f2;
+  font-weight: bold;
+}
+tr {
+  page-break-inside: avoid;
+}
+
+/* Dark mode: the same roles, on a dark page */
+@media (prefers-color-scheme: dark) {
+  .source_host, .credits {
+    color: #a0a0a0;
+  }
+  a {
+    color: #8ab4f8;
+  }
+  hr {
+    border-top-color: #5c5c5c;
+  }
+  blockquote {
+    border-left-color: #5c5c5c;
+  }
+  code, samp, tt, pre, th {
+    background-color: #2b2b2b;
+  }
+  pre code {
+    background-color: transparent;
+  }
+  pre {
+    border-left-color: #5c5c5c;
+  }
+  kbd, th, td {
+    border-color: #5c5c5c;
+  }
+}

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>Building a Metronome with Combine | Tutorials Example</title>
+<meta name="description" content="Build a metronome app whose beat is a stream of values, and learn how Combine publishers drive a view model.">
+<meta name="author" content="Ada Moreno">
+<meta property="og:title" content="Building a Metronome with Combine">
+<meta property="og:site_name" content="Tutorials Example">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Building a Metronome with Combine", "description": "Build a metronome app whose beat is a stream of values, and learn how Combine publishers drive a view model.", "datePublished": "2024-03-02", "author": {"@type": "Person", "name": "Ada Moreno"}, "publisher": {"@type": "Organization", "name": "Tutorials Example"}}</script>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Tutorials Example">
+</head>
+<body class="tutorial single">
+<header class="site-header">
+<a class="logo" href="/"><img src="/assets/logo.svg" alt="Tutorials Example"></a>
+<nav class="site-nav" aria-label="Main">
+<ul>
+<li><a href="/library">Library</a></li>
+<li><a href="/paths">Learning Paths</a></li>
+<li><a href="/books">Books</a></li>
+<li><a href="/forums">Forums</a></li>
+<li><a href="/about">About</a></li>
+</ul>
+</nav>
+</header>
+<div class="layout">
+<article class="tutorial-content">
+<header class="tutorial-header">
+<h1 class="tutorial-title">Building a Metronome with Combine</h1>
+<p class="byline">By <a href="/u/ada-moreno">Ada Moreno</a> &middot; <time datetime="2024-03-02">2024-03-02</time></p>
+</header>
+<div class="tutorial-body" itemprop="articleBody">
+<p class="update-note" style="font-style: italic;"><strong>Update note</strong>: written for Swift 5.10 and Xcode 15.</p>
+<p>A metronome is a good first Combine project: its beat is a stream of values over time,
+and everything on screen reacts to that stream. In this tutorial you build one, from a timer
+that ticks to a view model that a test can drive. If you have not tested a view model before,
+<a href="https://www.tutorials.example/3107-testing-view-models">testing view models</a> covers the idea in more depth.</p>
+<div class="toc-box" style="background:#f6f6f6;padding:8px"><p class="toc-title">Contents</p><ul><li><a href="#getting-started">Getting Started</a></li><li><a href="#the-beat-as-a-publisher">The Beat as a Publisher</a></li><li><a href="#where-to-go-from-here">Where to Go From Here?</a></li></ul></div>
+<h2 id="getting-started">Getting Started</h2>
+<p>Download the starter project and open <em>Metronome.xcodeproj</em>. Build and run: you see a
+tempo slider, a start button and a dot that should flash on every beat, but does not yet.</p>
+<p><a href="https://media.tutorials.example/uploads/2024/03/metronome-starter-960x600.png"><img src="https://media.tutorials.example/uploads/2024/03/metronome-starter-480x300.png" alt="The starter project running, with its slider and start button" width="480" height="300" class="aligncenter size-large wp-image-101" srcset="https://media.tutorials.example/uploads/2024/03/metronome-starter-960x600.png 960w, https://media.tutorials.example/uploads/2024/03/metronome-starter-480x300.png 480w" sizes="(max-width: 480px) 100vw, 480px" style="border: 1px solid #ccc;"></a></p>
+<h2 id="the-beat-as-a-publisher">The Beat as a Publisher</h2>
+<p>Open <em>MetronomeViewModel.swift</em> and add a publisher that emits a value on every beat.
+The interval comes from the tempo, which is in beats per minute:</p>
+<pre lang="swift">final class MetronomeViewModel: ObservableObject {
+    @Published var tempo: Double = 90
+    @Published private(set) var isOnBeat = false
+
+    private var cancellables = Set&lt;AnyCancellable&gt;()
+
+    func start() {
+        $tempo
+            .map { 60 / $0 }
+            .map { Timer.publish(every: $0, on: .main, in: .common).autoconnect() }
+            .switchToLatest()
+            .sink { [weak self] _ in self?.isOnBeat.toggle() }
+            .store(in: &amp;cancellables)
+    }
+}</pre>
+<p>The <code>switchToLatest</code> call matters: when the tempo changes, the old timer is
+dropped and a new one starts, so the beat never doubles up.</p>
+<a href="https://www.tutorials.example/3107-testing-view-models" class="card-link"><div class="read-next" style="border:1px solid #ddd"><p>Read next: how to test this view model.</p></div></a>
+<h2 id="where-to-go-from-here">Where to Go From Here?</h2>
+<p>You now have a metronome whose beat is a publisher. Try adding an accent on the first beat
+of each bar, or keep the tempo in a <a href="https://www.tutorials.example/3102-a-tree-of-recipes-in-swift">tree of settings</a> like the one in the
+recipes tutorial. The <a href="/library">library</a> has more Combine tutorials.</p>
+</div>
+</article>
+<aside class="related-tutorials">
+<h3>Related Tutorials</h3>
+<ul><li><a href="https://www.tutorials.example/3107-testing-view-models">Testing View Models</a></li><li><a href="https://www.tutorials.example/3106-getting-started-with-swift-packages">Getting Started with Swift Packages</a></li><li><a href="https://www.tutorials.example/3102-a-tree-of-recipes-in-swift">A Tree of Recipes in Swift</a></li></ul>
+</aside>
+</div>
+<footer class="site-footer">
+<nav aria-label="Footer">
+<a href="/about">About</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Contact</a> <a href="/jobs">Jobs</a>
+<a href="https://social.example/tutorials">Social</a>
+</nav>
+<p>Tutorials Example is a site written for ebookit's tests.</p>
+</footer>
+<script src="/assets/site.js"></script>
+</body>
+</html>

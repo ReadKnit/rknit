@@ -1,0 +1,79 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<title>Storing Labels as UTF-8 Text - The Tally Handbook</title>
+<meta name="description" content="A handbook for tally, a small Rust library for counting what you observe.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="css/general.css">
+<link rel="stylesheet" href="css/chrome.css">
+</head>
+<body>
+<div id="body-container">
+<script>var path_to_root = "";</script>
+<nav id="sidebar" class="sidebar" aria-label="Table of contents">
+<div class="sidebar-scrollbox"></div>
+<noscript><iframe class="sidebar-iframe-outer" src="toc.html"></iframe></noscript>
+</nav>
+<script src="toc.js"></script>
+<div id="page-wrapper" class="page-wrapper">
+<div class="page">
+<div id="menu-bar" class="menu-bar">
+<div class="left-buttons"><button id="sidebar-toggle" class="icon-button" type="button" title="Toggle the contents">&#9776;</button></div>
+<h1 class="menu-title">The Tally Handbook</h1>
+<div class="right-buttons">
+<a href="print.html" title="Print this book" aria-label="Print this book">&#9113;</a>
+<a href="https://code.example/tally/handbook" title="The handbook's source" aria-label="The handbook's source">&lt;/&gt;</a>
+</div>
+</div>
+<div id="content" class="content">
+<main>
+<h1 id="storing-labels-as-utf-8-text"><a class="header" href="#storing-labels-as-utf-8-text">Storing Labels as UTF-8 Text</a></h1>
+<p>Labels are <code>String</code>s, which means they are UTF-8 text. A label
+can be <code>gull</code>, <code>mouette</code> or <code>カモメ</code>, and the
+tally counts each of them as its own label. That freedom has one consequence
+worth knowing: the length of a label is not the number of letters in it.</p>
+<p>Methods take labels as string slices, for the reasons given in
+<a href="ch05-03-method-syntax.html#methods-that-take-self">methods that take self</a>
+and in the chapter on windows.</p>
+<h2 id="bytes-and-characters"><a class="header" href="#bytes-and-characters">Bytes and Characters</a></h2>
+<table>
+<thead><tr><th>Label</th><th>Characters</th><th>Bytes</th></tr></thead>
+<tbody>
+<tr><td><code>gull</code></td><td>4</td><td>4</td></tr>
+<tr><td><code>mouette</code></td><td>7</td><td>7</td></tr>
+<tr><td><code>möwe</code></td><td>4</td><td>5</td></tr>
+<tr><td><code>カモメ</code></td><td>3</td><td>9</td></tr>
+</tbody>
+</table>
+<h3 id="labels-are-not-indexed"><a class="header" href="#labels-are-not-indexed">Labels Are Not Indexed</a></h3>
+<p>Because a character can take more than one byte, Rust does not let you
+index a label by position. Ask for characters instead:</p>
+<pre><code class="language-rust">let label = String::from("möwe");
+for c in label.chars() {
+    print!("{c} ");
+}
+// m ö w e</code></pre>
+<h2 id="normalising-labels"><a class="header" href="#normalising-labels">Normalising Labels</a></h2>
+<p>Two labels that look the same can differ in their bytes. If your labels
+come from people typing them, normalise them before counting, so that
+<code>Gull</code>, <code>gull</code> and <code>gull </code> are one label:</p>
+<pre><code class="language-rust">fn normalise(label: &amp;str) -&gt; String {
+    label.trim().to_lowercase()
+}</code></pre>
+</main>
+<nav class="nav-wrapper" aria-label="Page navigation">
+<a rel="prev" href="ch08-01-vectors.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter">&larr;</a>
+<a rel="next prefetch" href="ch10-00-generics.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter">&rarr;</a>
+</nav>
+</div>
+</div>
+<nav class="nav-wide-wrapper" aria-label="Page navigation">
+<a rel="prev" href="ch08-01-vectors.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter">&larr;</a>
+<a rel="next prefetch" href="ch10-00-generics.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter">&rarr;</a>
+</nav>
+</div>
+</div>
+<script src="book.js"></script>
+</body>
+</html>

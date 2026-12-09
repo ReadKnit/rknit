@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A Note on Variance · Notes Example</title>
+<meta name="author" content="Kit Navarro">
+<meta name="description" content="A Note on Variance, a note written for ebookit's tests.">
+</head>
+<body>
+<header class="site"><a href="/">Notes Example</a> <nav><a href="/posts/">Posts</a> <a href="/wiki/">Wiki</a> <a href="/about">About</a></nav></header>
+<main class="page-content">
+<article class="post">
+<header class="post-header"><h1 class="post-title">A Note on Variance</h1><p class="post-meta">Kit Navarro</p></header>
+<div class="post-content">
+<p>The variance of a random value <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>X</mi></mrow><annotation encoding="application/x-tex">X</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height: 0.8em;"></span><span class="mord mathnormal">X</span></span></span></span> says how far it tends to fall from its mean
+<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>μ</mi></mrow><annotation encoding="application/x-tex">\mu</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height: 0.8em;"></span><span class="mord mathnormal">m</span><span class="mord mathnormal">u</span></span></span></span>. It is the mean of the squared distances:</p>
+<p><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mi>Var</mi><mo stretchy="false">(</mo><mi>X</mi><mo stretchy="false">)</mo><mo>=</mo><mi>E</mi><mo stretchy="false">[</mo><msup><mrow><mo stretchy="false">(</mo><mi>X</mi><mo>−</mo><mi>μ</mi><mo stretchy="false">)</mo></mrow><mn>2</mn></msup><mo stretchy="false">]</mo></mrow><annotation encoding="application/x-tex">\operatorname{Var}(X) = E[(X - \mu)^2]</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height: 0.8em;"></span><span class="mord mathnormal">o</span><span class="mord mathnormal">p</span><span class="mord mathnormal">e</span><span class="mord mathnormal">r</span><span class="mord mathnormal">a</span><span class="mord mathnormal">t</span><span class="mord mathnormal">o</span><span class="mord mathnormal">r</span><span class="mord mathnormal">n</span><span class="mord mathnormal">a</span><span class="mord mathnormal">m</span><span class="mord mathnormal">e</span><span class="mord mathnormal">V</span><span class="mord mathnormal">a</span><span class="mord mathnormal">r</span><span class="mord mathnormal">X</span><span class="mord mathnormal">E</span><span class="mord mathnormal">X</span><span class="mord mathnormal">m</span><span class="mord mathnormal">u</span><span class="mord mathnormal">2</span></span></span></span></span></p>
+<p>Squaring makes every distance count as positive and weighs large ones more than small
+ones. The price is that the variance is in squared units: a variance of lengths in metres is
+in square metres. Its square root, the standard deviation, is back in the original units:</p>
+<p><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mi>σ</mi><mo>=</mo><msqrt><mrow><mi>Var</mi><mo stretchy="false">(</mo><mi>X</mi><mo stretchy="false">)</mo></mrow></msqrt></mrow><annotation encoding="application/x-tex">\sigma = \sqrt{\operatorname{Var}(X)}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height: 0.8em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">i</span><span class="mord mathnormal">g</span><span class="mord mathnormal">m</span><span class="mord mathnormal">a</span><span class="mord mathnormal">s</span><span class="mord mathnormal">q</span><span class="mord mathnormal">r</span><span class="mord mathnormal">t</span><span class="mord mathnormal">o</span><span class="mord mathnormal">p</span><span class="mord mathnormal">e</span><span class="mord mathnormal">r</span><span class="mord mathnormal">a</span><span class="mord mathnormal">t</span><span class="mord mathnormal">o</span><span class="mord mathnormal">r</span><span class="mord mathnormal">n</span><span class="mord mathnormal">a</span><span class="mord mathnormal">m</span><span class="mord mathnormal">e</span><span class="mord mathnormal">V</span><span class="mord mathnormal">a</span><span class="mord mathnormal">r</span><span class="mord mathnormal">X</span></span></span></span></span></p>
+<p>A value that never changes has a variance of zero; one that is <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>x</mi><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">x^2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height: 0.8em;"></span><span class="mord mathnormal">x</span><span class="mord mathnormal">2</span></span></span></span> away from its
+mean half the time has a variance that grows with the square of that distance.</p>
+</div>
+</article>
+</main>
+<footer class="site-footer"><p>Notes Example is a site written for ebookit's tests.</p></footer>
+</body>
+</html>

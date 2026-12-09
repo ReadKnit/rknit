@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd">
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head>
+    <meta content="unique_id" name="dtb:uid"/>
+    <meta content="2" name="dtb:depth"/>
+    <meta content="-1" name="dtb:totalPageCount"/>
+    <meta content="-1" name="dtb:maxPageNumber"/>
+  </head>
+  <docTitle><text>My Awesome Generated Epub</text></docTitle>
+  <navMap>
+    <navPoint id="navPoint1" playOrder="1">
+        <navLabel>
+          <text>Title of Chapter: 1</text>
+        </navLabel>
+        <content src="Texts/file-1.html" /><navPoint id="navPoint2" playOrder="2">
+        <navLabel>
+          <text>Title of Section 1 in Chapter: 1</text>
+        </navLabel>
+        <content src="Texts/file-2.html" />
+      </navPoint><navPoint id="navPoint3" playOrder="3">
+        <navLabel>
+          <text>Title of Section 2 in Chapter: 1</text>
+        </navLabel>
+        <content src="Texts/file-3.html" />
+      </navPoint><navPoint id="navPoint4" playOrder="4">
+        <navLabel>
+          <text>Title of Section 3 in Chapter: 1</text>
+        </navLabel>
+        <content src="Texts/file-4.html" />
+      </navPoint>
+      </navPoint><navPoint id="navPoint5" playOrder="5">
+        <navLabel>
+          <text>Title of Chapter: 2</text>
+        </navLabel>
+        <content src="Texts/file-5.html" /><navPoint id="navPoint6" playOrder="6">
+        <navLabel>
+          <text>Title of Section 2 in Chapter: 2</text>
+        </navLabel>
+        <content src="Texts/file-6.html" />
+      </navPoint><navPoint id="navPoint7" playOrder="7">
+        <navLabel>
+          <text>Title of Section 3 in Chapter: 2</text>
+        </navLabel>
+        <content src="Texts/file-7.html" />
+      </navPoint>
+      </navPoint>
+  </navMap>
+</ncx>

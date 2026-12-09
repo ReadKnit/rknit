@@ -1,0 +1,5 @@
+/target
+/dist
+/bindings/wasm/generated
+.DS_Store
+.claude

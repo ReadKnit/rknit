@@ -1,0 +1,75 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<title>Merging Tallies with the Add Trait - The Tally Handbook</title>
+<meta name="description" content="A handbook for tally, a small Rust library for counting what you observe.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="css/general.css">
+<link rel="stylesheet" href="css/chrome.css">
+</head>
+<body>
+<div id="body-container">
+<script>var path_to_root = "";</script>
+<nav id="sidebar" class="sidebar" aria-label="Table of contents">
+<div class="sidebar-scrollbox"></div>
+<noscript><iframe class="sidebar-iframe-outer" src="toc.html"></iframe></noscript>
+</nav>
+<script src="toc.js"></script>
+<div id="page-wrapper" class="page-wrapper">
+<div class="page">
+<div id="menu-bar" class="menu-bar">
+<div class="left-buttons"><button id="sidebar-toggle" class="icon-button" type="button" title="Toggle the contents">&#9776;</button></div>
+<h1 class="menu-title">The Tally Handbook</h1>
+<div class="right-buttons">
+<a href="print.html" title="Print this book" aria-label="Print this book">&#9113;</a>
+<a href="https://code.example/tally/handbook" title="The handbook's source" aria-label="The handbook's source">&lt;/&gt;</a>
+</div>
+</div>
+<div id="content" class="content">
+<main>
+<h1 id="merging-tallies-with-the-add-trait"><a class="header" href="#merging-tallies-with-the-add-trait">Merging Tallies with the Add Trait</a></h1>
+<p>Two people counting birds on either side of a river each end the morning
+with a tally. Merging them should be as easy as adding two numbers, and with
+the <code>Add</code> trait it is: <code>morning + evening</code> is a tally
+that holds every label of both, each with the sum of its counts.</p>
+<h2 id="implementing-add"><a class="header" href="#implementing-add">Implementing Add</a></h2>
+<p><span class="caption">Listing 15-1: Adding two tallies</span></p>
+<pre><code class="language-rust">use std::ops::Add;
+
+impl Add for Tally {
+    type Output = Tally;
+
+    fn add(mut self, other: Tally) -&gt; Tally {
+        for (label, count) in other.iter() {
+            self.add_many(label, count);
+        }
+        self
+    }
+}</code></pre>
+<p>The method takes both tallies by value, so the result owns all the counts
+and neither input is left behind. If you still need the inputs, add borrowed
+tallies instead; the merge then copies the counts it reads, for as long as
+<a href="ch10-03-lifetimes.html#how-long-a-count-lives">the borrowed counts live</a>.</p>
+<p><img src="img/tally15-01.svg" alt="Two tallies merged into one"></p>
+<h3 id="labels-that-differ"><a class="header" href="#labels-that-differ">Labels That Differ</a></h3>
+<p>A merge treats labels as text, so <code>Gull</code> and <code>gull</code>
+stay apart. Normalise them first, as shown in
+<a href="ch08-02-labels.html#labels-are-not-indexed">labels are not indexed</a>
+and the section after it.</p>
+<h2 id="summing-many"><a class="header" href="#summing-many">Summing Many Tallies</a></h2>
+<pre><code class="language-rust">let total: Tally = surveys.into_iter().sum();</code></pre>
+</main>
+<nav class="nav-wrapper" aria-label="Page navigation">
+<a rel="prev" href="ch15-01-display.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter">&larr;</a>
+</nav>
+</div>
+</div>
+<nav class="nav-wide-wrapper" aria-label="Page navigation">
+<a rel="prev" href="ch15-01-display.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter">&larr;</a>
+</nav>
+</div>
+</div>
+<script src="book.js"></script>
+</body>
+</html>

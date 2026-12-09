@@ -1,0 +1,78 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<title>The Window Type - The Tally Handbook</title>
+<meta name="description" content="A handbook for tally, a small Rust library for counting what you observe.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="css/general.css">
+<link rel="stylesheet" href="css/chrome.css">
+</head>
+<body>
+<div id="body-container">
+<script>var path_to_root = "";</script>
+<nav id="sidebar" class="sidebar" aria-label="Table of contents">
+<div class="sidebar-scrollbox"></div>
+<noscript><iframe class="sidebar-iframe-outer" src="toc.html"></iframe></noscript>
+</nav>
+<script src="toc.js"></script>
+<div id="page-wrapper" class="page-wrapper">
+<div class="page">
+<div id="menu-bar" class="menu-bar">
+<div class="left-buttons"><button id="sidebar-toggle" class="icon-button" type="button" title="Toggle the contents">&#9776;</button></div>
+<h1 class="menu-title">The Tally Handbook</h1>
+<div class="right-buttons">
+<a href="print.html" title="Print this book" aria-label="Print this book">&#9113;</a>
+<a href="https://code.example/tally/handbook" title="The handbook's source" aria-label="The handbook's source">&lt;/&gt;</a>
+</div>
+</div>
+<div id="content" class="content">
+<main>
+<h1 id="the-window-type"><a class="header" href="#the-window-type">The Window Type</a></h1>
+<p>Sometimes you want only part of a tally: the five most common labels, or
+the labels between <code>a</code> and <code>m</code>. Copying those counts
+into a new tally would work, but it would also mean two copies that drift
+apart. A <em>window</em> is a view instead: a borrow of a range of the tally,
+in label order.</p>
+<p>Windows follow <a href="ch04-02-counting-and-borrowing.html#borrowing-a-tally">the
+rules of borrowing</a>; a window is a shared reference with a start and an
+end.</p>
+<h2 id="windows-over-a-tally"><a class="header" href="#windows-over-a-tally">Windows over a Tally</a></h2>
+<p><span class="caption">Listing 4-3: Taking the window of labels from a to m</span></p>
+<pre><code class="language-rust">let seen = Tally::from(["auk", "gull", "heron", "tern", "wren"]);
+let early: Window = seen.window("a".."m");
+
+for (label, count) in early.iter() {
+    println!("{label}: {count}");
+}</code></pre>
+<p>The window holds no counts of its own. It points into the tally, as the
+figure shows, and reads the counts that are there.</p>
+<p><img src="img/tally04-03.svg" alt="A window covering the first three rows of a tally"></p>
+<h3 id="windows-and-changes"><a class="header" href="#windows-and-changes">Windows and Changes</a></h3>
+<p>Because a window borrows the tally, you cannot add to the tally while a
+window over it is in use. The compiler catches the mistake:</p>
+<pre><code class="language-console">error[E0502]: cannot borrow `seen` as mutable because it is also borrowed as immutable</code></pre>
+<h2 id="string-windows"><a class="header" href="#string-windows">Windows over Labels</a></h2>
+<p>A label is text, and a window over a label's bytes is a string slice,
+<code>&amp;str</code>. Functions that take <code>&amp;str</code> accept both a
+whole label and part of one, which is why most of the library's methods take
+labels that way.</p>
+<pre><code class="language-rust">fn initial(label: &amp;str) -&gt; &amp;str {
+    &amp;label[..1]
+}</code></pre>
+</main>
+<nav class="nav-wrapper" aria-label="Page navigation">
+<a rel="prev" href="ch04-02-counting-and-borrowing.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter">&larr;</a>
+<a rel="next prefetch" href="ch05-00-methods.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter">&rarr;</a>
+</nav>
+</div>
+</div>
+<nav class="nav-wide-wrapper" aria-label="Page navigation">
+<a rel="prev" href="ch04-02-counting-and-borrowing.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter">&larr;</a>
+<a rel="next prefetch" href="ch05-00-methods.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter">&rarr;</a>
+</nav>
+</div>
+</div>
+<script src="book.js"></script>
+</body>
+</html>

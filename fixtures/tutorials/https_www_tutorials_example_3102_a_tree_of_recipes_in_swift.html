@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>A Tree of Recipes in Swift | Tutorials Example</title>
+<meta name="description" content="Model recipes that contain other recipes as a tree, and walk it to total up ingredients.">
+<meta name="author" content="Bram Okafor">
+<meta property="og:title" content="A Tree of Recipes in Swift">
+<meta property="og:site_name" content="Tutorials Example">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "A Tree of Recipes in Swift", "description": "Model recipes that contain other recipes as a tree, and walk it to total up ingredients.", "datePublished": "2024-03-05", "author": {"@type": "Person", "name": "Bram Okafor"}, "publisher": {"@type": "Organization", "name": "Tutorials Example"}}</script>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Tutorials Example">
+</head>
+<body class="tutorial single">
+<header class="site-header">
+<a class="logo" href="/"><img src="/assets/logo.svg" alt="Tutorials Example"></a>
+<nav class="site-nav" aria-label="Main">
+<ul>
+<li><a href="/library">Library</a></li>
+<li><a href="/paths">Learning Paths</a></li>
+<li><a href="/books">Books</a></li>
+<li><a href="/forums">Forums</a></li>
+<li><a href="/about">About</a></li>
+</ul>
+</nav>
+</header>
+<div class="layout">
+<article class="tutorial-content">
+<header class="tutorial-header">
+<h1 class="tutorial-title">A Tree of Recipes in Swift</h1>
+<p class="byline">By <a href="/u/bram-okafor">Bram Okafor</a> &middot; <time datetime="2024-03-05">2024-03-05</time></p>
+</header>
+<div class="tutorial-body" itemprop="articleBody">
+<p>A recipe is often made of other recipes: a pie needs a crust and a filling, and the crust
+has its own list of ingredients. In this tutorial you model that as a tree in Swift, and walk
+the tree to add up what a whole dish needs. The finished code is a small package, set up as
+described in <a href="https://www.tutorials.example/3106-getting-started-with-swift-packages">getting started with Swift packages</a>.</p>
+<div class="toc-box" style="background:#f6f6f6;padding:8px"><p class="toc-title">Contents</p><ul><li><a href="#a-tree-of-nodes">A Tree of Nodes</a></li><li><a href="#walking-the-tree">Walking the Tree</a></li></ul></div>
+<h2 id="a-tree-of-nodes">A Tree of Nodes</h2>
+<p>Each node holds a recipe and its children. An ingredient is a leaf: a node with no
+children of its own.</p>
+<pre lang="swift">final class RecipeNode {
+    let name: String
+    let grams: Int
+    private(set) var children: [RecipeNode] = []
+
+    init(_ name: String, grams: Int = 0) {
+        self.name = name
+        self.grams = grams
+    }
+
+    func add(_ child: RecipeNode) {
+        children.append(child)
+    }
+}</pre>
+<p><img src="https://media.tutorials.example/uploads/2024/03/recipe-tree-480x300.png" alt="A pie recipe drawn as a tree of crust and filling" width="480" height="300" class="aligncenter size-large wp-image-102" srcset="https://media.tutorials.example/uploads/2024/03/recipe-tree-960x600.png 960w, https://media.tutorials.example/uploads/2024/03/recipe-tree-480x300.png 480w" sizes="(max-width: 480px) 100vw, 480px" style="border: 1px solid #ccc;"></p>
+<p>Things to keep in mind while building the tree:</p>
+<ul>
+<li>A node has one parent at most.</li>
+some recipes reuse a node, which makes the tree a graph;
+<li>Leaves carry the weights.<ul><li>Branches add them up.</li><li>The root is the dish.</li></ul></li>
+</ul>
+<h2 id="walking-the-tree">Walking the Tree</h2>
+<p>A depth-first walk visits every leaf once and sums its weight:</p>
+<pre lang="swift">extension RecipeNode {
+    var totalGrams: Int {
+        grams + children.reduce(0) { $0 + $1.totalGrams }
+    }
+}</pre>
+<p>Print <code>pie.totalGrams</code> and you get the weight of the whole pie, crust and
+filling together.</p>
+</div>
+</article>
+<aside class="related-tutorials">
+<h3>Related Tutorials</h3>
+<ul><li><a href="https://www.tutorials.example/3106-getting-started-with-swift-packages">Getting Started with Swift Packages</a></li><li><a href="https://www.tutorials.example/3101-building-a-metronome-with-combine">Building a Metronome with Combine</a></li><li><a href="https://www.tutorials.example/3110-drawing-a-pie-chart">Drawing a Pie Chart</a></li></ul>
+</aside>
+</div>
+<footer class="site-footer">
+<nav aria-label="Footer">
+<a href="/about">About</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Contact</a> <a href="/jobs">Jobs</a>
+<a href="https://social.example/tutorials">Social</a>
+</nav>
+<p>Tutorials Example is a site written for ebookit's tests.</p>
+</footer>
+<script src="/assets/site.js"></script>
+</body>
+</html>

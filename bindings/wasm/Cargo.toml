@@ -1,0 +1,34 @@
+[package]
+name = "rknit-wasm"
+description = "ReadKnit for JavaScript, as WebAssembly through wasm-bindgen"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# Built for its client by a script in this repository. Not published to
+# crates.io.
+publish = false
+
+[lib]
+name = "rknit_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# The binding targets wasm32 only. On any other target the crate is empty.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rknit-core.workspace = true
+rknit-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2.108"
+# Required by the code that wasm-bindgen generates for an async call
+# (`Library.open`).
+wasm-bindgen-futures = "0.4"
+js-sys.workspace = true
+serde-wasm-bindgen = "0.6.5"
+# SQLite's host functions in the browser, and the origin private file
+# system that stores the library.
+sqlite-wasm-rs = { version = "0.6.3", default-features = false, features = ["wasm-bindgen"] }
+sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"] }

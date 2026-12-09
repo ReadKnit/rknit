@@ -1,0 +1,20 @@
+[package]
+name = "rknit-core"
+description = "ReadKnit's core: the library that stores documents as IR, and the coordinator that runs reads and renders"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+rknit-api.workspace = true
+rknit-sources.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

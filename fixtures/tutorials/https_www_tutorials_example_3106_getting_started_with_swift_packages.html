@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>Getting Started with Swift Packages | Tutorials Example</title>
+<meta name="description" content="Add a dependency to an app with Swift Package Manager, and split your own code into a package.">
+<meta name="author" content="Farah Iqbal">
+<meta property="og:title" content="Getting Started with Swift Packages">
+<meta property="og:site_name" content="Tutorials Example">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Getting Started with Swift Packages", "description": "Add a dependency to an app with Swift Package Manager, and split your own code into a package.", "datePublished": "2024-02-11", "author": {"@type": "Person", "name": "Farah Iqbal"}, "publisher": {"@type": "Organization", "name": "Tutorials Example"}}</script>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Tutorials Example">
+</head>
+<body class="tutorial single">
+<header class="site-header">
+<a class="logo" href="/"><img src="/assets/logo.svg" alt="Tutorials Example"></a>
+<nav class="site-nav" aria-label="Main">
+<ul>
+<li><a href="/library">Library</a></li>
+<li><a href="/paths">Learning Paths</a></li>
+<li><a href="/books">Books</a></li>
+<li><a href="/forums">Forums</a></li>
+<li><a href="/about">About</a></li>
+</ul>
+</nav>
+</header>
+<div class="layout">
+<article class="tutorial-content">
+<header class="tutorial-header">
+<h1 class="tutorial-title">Getting Started with Swift Packages</h1>
+<p class="byline">By <a href="/u/farah-iqbal">Farah Iqbal</a> &middot; <time datetime="2024-02-11">2024-02-11</time></p>
+</header>
+<div class="tutorial-body" itemprop="articleBody">
+<p>Swift Package Manager is built into Xcode, and it is the simplest way to add someone
+else's code to your app or to share your own between apps. This tutorial does both.</p>
+<div class="toc-box" style="background:#f6f6f6;padding:8px"><p class="toc-title">Contents</p><ul><li><a href="#adding-a-dependency">Adding a Dependency</a></li><li><a href="#your-own-package">Your Own Package</a></li></ul></div>
+<h2 id="adding-a-dependency">Adding a Dependency</h2>
+<p>Choose <strong>File ▸ Add Package Dependencies…</strong>, paste the package's address, and pick
+a version rule. Xcode resolves the package and adds it to your target.</p>
+<p><img src="https://media.tutorials.example/uploads/2024/03/packages-add-480x300.png" alt="The Add Package dialog with a version rule chosen" width="480" height="300" class="aligncenter size-large wp-image-107" srcset="https://media.tutorials.example/uploads/2024/03/packages-add-960x600.png 960w, https://media.tutorials.example/uploads/2024/03/packages-add-480x300.png 480w" sizes="(max-width: 480px) 100vw, 480px" style="border: 1px solid #ccc;"></p>
+<h2 id="your-own-package">Your Own Package</h2>
+<p>From a terminal, make a package and look at what it holds:</p>
+<pre class="command">swift package init --type library
+ls Sources Tests</pre>
+<p>The manifest names the package and its targets:</p>
+<pre lang="swift">// swift-tools-version: 5.10
+import PackageDescription
+
+let package = Package(
+    name: "Recipes",
+    products: [.library(name: "Recipes", targets: ["Recipes"])],
+    targets: [
+        .target(name: "Recipes"),
+        .testTarget(name: "RecipesTests", dependencies: ["Recipes"]),
+    ]
+)</pre>
+</div>
+</article>
+<aside class="related-tutorials">
+<h3>Related Tutorials</h3>
+<ul><li><a href="https://www.tutorials.example/3102-a-tree-of-recipes-in-swift">A Tree of Recipes in Swift</a></li><li><a href="https://www.tutorials.example/3107-testing-view-models">Testing View Models</a></li><li><a href="https://www.tutorials.example/3101-building-a-metronome-with-combine">Building a Metronome with Combine</a></li></ul>
+</aside>
+</div>
+<footer class="site-footer">
+<nav aria-label="Footer">
+<a href="/about">About</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Contact</a> <a href="/jobs">Jobs</a>
+<a href="https://social.example/tutorials">Social</a>
+</nav>
+<p>Tutorials Example is a site written for ebookit's tests.</p>
+</footer>
+<script src="/assets/site.js"></script>
+</body>
+</html>

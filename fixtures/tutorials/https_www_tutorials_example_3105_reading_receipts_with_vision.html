@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>Reading Receipts with Vision | Tutorials Example</title>
+<meta name="description" content="Find the text in a photo of a receipt with the Vision framework, and pick out the total.">
+<meta name="author" content="Emeka Hale">
+<meta property="og:title" content="Reading Receipts with Vision">
+<meta property="og:site_name" content="Tutorials Example">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Reading Receipts with Vision", "description": "Find the text in a photo of a receipt with the Vision framework, and pick out the total.", "datePublished": "2024-03-16", "author": {"@type": "Person", "name": "Emeka Hale"}, "publisher": {"@type": "Organization", "name": "Tutorials Example"}}</script>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Tutorials Example">
+</head>
+<body class="tutorial single">
+<header class="site-header">
+<a class="logo" href="/"><img src="/assets/logo.svg" alt="Tutorials Example"></a>
+<nav class="site-nav" aria-label="Main">
+<ul>
+<li><a href="/library">Library</a></li>
+<li><a href="/paths">Learning Paths</a></li>
+<li><a href="/books">Books</a></li>
+<li><a href="/forums">Forums</a></li>
+<li><a href="/about">About</a></li>
+</ul>
+</nav>
+</header>
+<div class="layout">
+<article class="tutorial-content">
+<header class="tutorial-header">
+<h1 class="tutorial-title">Reading Receipts with Vision</h1>
+<p class="byline">By <a href="/u/emeka-hale">Emeka Hale</a> &middot; <time datetime="2024-03-16">2024-03-16</time></p>
+</header>
+<div class="tutorial-body" itemprop="articleBody">
+<p>The Vision framework finds text in images without sending them anywhere. In this tutorial
+you point it at a photo of a receipt and pick out the total. The app's settings come from a
+package, as in <a href="https://www.tutorials.example/3106-getting-started-with-swift-packages">getting started with Swift packages</a>, and its traffic to
+the receipts service is pinned as in <a href="https://www.tutorials.example/3103-pinning-a-server-certificate">pinning a server certificate</a>.</p>
+<div class="toc-box" style="background:#f6f6f6;padding:8px"><p class="toc-title">Contents</p><ul><li><a href="#recognising-text">Recognising Text</a></li><li><a href="#finding-the-total">Finding the Total</a></li></ul></div>
+<h2 id="recognising-text">Recognising Text</h2>
+<p>Create a request, run it with a handler for the image, and collect the strings it found:</p>
+<pre lang="swift" class="language-swift">let request = VNRecognizeTextRequest { request, _ in
+    let lines = (request.results as? [VNRecognizedTextObservation] ?? [])
+        .compactMap { $0.topCandidates(1).first?.string }
+    print(lines)
+}
+request.recognitionLevel = .accurate
+try VNImageRequestHandler(cgImage: photo).perform([request])</pre>
+<p><a href="https://media.tutorials.example/uploads/2024/03/receipt-photo-960x600.jpg"><img src="https://media.tutorials.example/uploads/2024/03/receipt-photo-480x300.jpg" alt="A photo of a receipt with its lines of text boxed" width="480" height="300" class="aligncenter size-large wp-image-106" srcset="https://media.tutorials.example/uploads/2024/03/receipt-photo-960x600.jpg 960w, https://media.tutorials.example/uploads/2024/03/receipt-photo-480x300.jpg 480w" sizes="(max-width: 480px) 100vw, 480px" style="border: 1px solid #ccc;"></a></p>
+<p>To try it on the simulator, drag a photo into the Photos app first:</p>
+<pre lang="swift" class="language-bash">xcrun simctl addmedia booted ~/Desktop/receipt.jpg</pre>
+<h2 id="finding-the-total">Finding the Total</h2>
+<p>A total is the last line that starts with &ldquo;Total&rdquo; and ends with an amount. A
+regular expression finds it:</p>
+<pre lang="swift">let total = lines
+    .last { $0.lowercased().hasPrefix("total") }
+    .flatMap { $0.firstMatch(of: /(\d+[.,]\d{2})$/)?.1 }</pre>
+<p>That is all it takes; the <a href="https://developer.example/documentation/vision">Vision
+documentation</a> lists the other requests you can run the same way.</p>
+</div>
+</article>
+<aside class="related-tutorials">
+<h3>Related Tutorials</h3>
+<ul><li><a href="https://www.tutorials.example/3103-pinning-a-server-certificate">Pinning a Server Certificate</a></li><li><a href="https://www.tutorials.example/3106-getting-started-with-swift-packages">Getting Started with Swift Packages</a></li><li><a href="https://www.tutorials.example/3104-a-document-based-sketchbook">A Document-Based Sketchbook</a></li></ul>
+</aside>
+</div>
+<footer class="site-footer">
+<nav aria-label="Footer">
+<a href="/about">About</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Contact</a> <a href="/jobs">Jobs</a>
+<a href="https://social.example/tutorials">Social</a>
+</nav>
+<p>Tutorials Example is a site written for ebookit's tests.</p>
+</footer>
+<script src="/assets/site.js"></script>
+</body>
+</html>

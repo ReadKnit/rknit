@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>Pinning a Server Certificate | Tutorials Example</title>
+<meta name="description" content="Make an app trust only your own server's certificate, so a proxy on the network cannot read its traffic.">
+<meta name="author" content="Chen Liu">
+<meta property="og:title" content="Pinning a Server Certificate">
+<meta property="og:site_name" content="Tutorials Example">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Pinning a Server Certificate", "description": "Make an app trust only your own server's certificate, so a proxy on the network cannot read its traffic.", "datePublished": "2024-03-09", "author": {"@type": "Person", "name": "Chen Liu"}, "publisher": {"@type": "Organization", "name": "Tutorials Example"}}</script>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Tutorials Example">
+</head>
+<body class="tutorial single">
+<header class="site-header">
+<a class="logo" href="/"><img src="/assets/logo.svg" alt="Tutorials Example"></a>
+<nav class="site-nav" aria-label="Main">
+<ul>
+<li><a href="/library">Library</a></li>
+<li><a href="/paths">Learning Paths</a></li>
+<li><a href="/books">Books</a></li>
+<li><a href="/forums">Forums</a></li>
+<li><a href="/about">About</a></li>
+</ul>
+</nav>
+</header>
+<div class="layout">
+<article class="tutorial-content">
+<header class="tutorial-header">
+<h1 class="tutorial-title">Pinning a Server Certificate</h1>
+<p class="byline">By <a href="/u/chen-liu">Chen Liu</a> &middot; <time datetime="2024-03-09">2024-03-09</time></p>
+</header>
+<div class="tutorial-body" itemprop="articleBody">
+<p>Every app that talks to a server trusts a chain of certificates, and by default it trusts
+any chain the system trusts. Pinning narrows that to your own server's certificate, so that a
+proxy with a certificate the device was told to trust still cannot read the traffic. If your
+app also syncs data, read <a href="https://www.tutorials.example/3109-syncing-notes-with-cloudkit">syncing notes with CloudKit</a> for how Apple's
+servers handle this for you.</p>
+<div class="toc-box" style="background:#f6f6f6;padding:8px"><p class="toc-title">Contents</p><ul><li><a href="#setup">Setup</a></li><li><a href="#checking-the-certificate">Checking the Certificate</a></li></ul></div>
+<h2 id="setup">Setup</h2>
+<p id="setup">Export your server's certificate in DER form and add it to the app's bundle as
+<em>server.cer</em>. From a terminal:</p>
+<pre lang="bash">openssl s_client -connect api.example:443 &lt; /dev/null \
+  | openssl x509 -outform DER &gt; server.cer</pre>
+<p><img src="https://media.tutorials.example/uploads/2024/03/pinning-bundle-480x300.png" alt="The certificate file added to the app target in Xcode" width="480" height="300" class="aligncenter size-large wp-image-103" srcset="https://media.tutorials.example/uploads/2024/03/pinning-bundle-960x600.png 960w, https://media.tutorials.example/uploads/2024/03/pinning-bundle-480x300.png 480w" sizes="(max-width: 480px) 100vw, 480px" style="border: 1px solid #ccc;"></p>
+<h2 id="checking-the-certificate">Checking the Certificate</h2>
+<p>Implement the session delegate's challenge method, and accept the server only when its
+certificate is the one in the bundle:</p>
+<pre lang="swift">func urlSession(_ session: URLSession,
+                didReceive challenge: URLAuthenticationChallenge,
+                completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -&gt; Void) {
+    guard let trust = challenge.protectionSpace.serverTrust,
+          let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+          let server = chain.first,
+          SecCertificateCopyData(server) as Data == pinned else {
+        completionHandler(.cancelAuthenticationChallenge, nil)
+        return
+    }
+    completionHandler(.useCredential, URLCredential(trust: trust))
+}</pre>
+<p><span style="color: #c00; font-weight: bold;">Remember</span> to ship the new certificate
+in an update <em>before</em> the old one expires, or the app will refuse to connect.</p>
+</div>
+</article>
+<aside class="related-tutorials">
+<h3>Related Tutorials</h3>
+<ul><li><a href="https://www.tutorials.example/3109-syncing-notes-with-cloudkit">Syncing Notes with CloudKit</a></li><li><a href="https://www.tutorials.example/3105-reading-receipts-with-vision">Reading Receipts with Vision</a></li><li><a href="https://www.tutorials.example/3108-a-first-look-at-file-providers">A First Look at File Providers</a></li></ul>
+</aside>
+</div>
+<footer class="site-footer">
+<nav aria-label="Footer">
+<a href="/about">About</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/contact">Contact</a> <a href="/jobs">Jobs</a>
+<a href="https://social.example/tutorials">Social</a>
+</nav>
+<p>Tutorials Example is a site written for ebookit's tests.</p>
+</footer>
+<script src="/assets/site.js"></script>
+</body>
+</html>
