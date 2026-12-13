@@ -1,15 +1,12 @@
-//! The interfaces the core uses to reach its components, defined over the IR
-//! (`ir`). A `Source` reads an input into a `Document` and reports its
-//! progress to a `ProgressTracker`. A renderer, which is a plugin (`plugin`),
-//! writes a document to an `Output`. A source and a renderer depend only on
-//! this crate. The core does not name any source or renderer.
+//! Traits and shared utilities connecting ReadKnit's core to sources and
+//! renderers. A `Source` reads content into a `Document` while reporting
+//! progress to a `ProgressTracker`, and a `RendererPlugin` writes a `Document`
+//! to an `Output`. Both depend only on this crate. The core names no renderer
+//! and interacts with sources through the `Source` trait.
 //!
-//! Besides the traits, this module provides:
-//!
-//! - the document helpers that sources and renderers share (`document`): a
-//!   document's sections in reading order and the text of its content;
-//! - the utilities that renderers share: the links between sections (`Links`)
-//!   and a zip writer (`ZipArchive`).
+//! Also provides shared document traversal helpers (`document`), cross-section
+//! link localization (`Links`), Base64 encoding/decoding, and deterministic
+//! zip creation (`ZipArchive`).
 
 mod archive;
 mod base64;

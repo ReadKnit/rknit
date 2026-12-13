@@ -1,27 +1,26 @@
 #!/bin/bash
-# Builds ReadKnit for JavaScript. Compiles the Rust library to WebAssembly and
-# generates its bindings (wasm-bindgen, an ES module) into
-# bindings/wasm/generated, which git ignores and the binding's tests load. A
-# release build also packs them as the npm package rknit-wasm, into
-# dist/rknit-wasm-<version>.tgz. A release includes that package, and the
-# Chrome extension installs it.
+# Builds ReadKnit for JavaScript: compiles `rknit-wasm` to WebAssembly and
+# generates ES module bindings (`wasm-bindgen`) in `bindings/wasm/generated/`
+# (gitignored, loaded by the binding's tests). Release builds also pack the
+# npm tarball `dist/rknit-wasm-<version>.tgz`, which GitHub releases attach
+# for the Chrome extension to install.
 #
-# If the Chrome extension's folder is next to this one (../chrome-extension,
-# or the folder named by READKNIT_CHROME_DIR), the script also updates it. A
-# debug build copies the module and its bindings into the extension's
-# extension/engine/generated. A release build copies the package into the
-# extension's vendor/ and installs it from there with npm, replacing the
-# rknit-wasm in its node_modules.
+# When a Chrome extension checkout is present next to this directory
+# (`../chrome-extension`, or `READKNIT_CHROME_DIR`), this script also updates
+# it: debug builds copy the generated files into `extension/engine/generated/`,
+# and release builds copy the tarball into `vendor/` and install it via npm.
 #
-# Requires the wasm32-unknown-unknown target (rustup target add
-# wasm32-unknown-unknown), the wasm-bindgen-cli version that matches the
-# crate's wasm-bindgen version, cargo-about for the release's license list
-# (cargo install cargo-about), and LLVM (brew install llvm). LLVM is required
-# because SQLite is C, and Apple's ar writes archives without the symbol index
-# that wasm-ld needs.
+# Requirements:
+#   - `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
+#   - `wasm-bindgen-cli` matching the crate's `wasm-bindgen` version
+#   - `cargo-about` for generating third-party licenses (`cargo install cargo-about`)
+#   - `npm` (for packing release tarballs)
+#   - Homebrew LLVM (`brew install llvm`) — needed to compile SQLite's C code
+#     with `llvm-ar` so `wasm-ld` gets a valid symbol index
 #
-#   scripts/build_wasm.sh          # release, and the npm package
-#   scripts/build_wasm.sh debug    # debug, quicker to build
+# Usage:
+#   scripts/build_wasm.sh          # release build + npm tarball
+#   scripts/build_wasm.sh debug    # faster debug build
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -62,27 +61,26 @@ if [ "${profile}" == "debug" ]; then
   exit 0
 fi
 
-# The package includes the licenses of this build's dependencies.
-"${root}/scripts/third_party.sh"
-
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "${root}/Cargo.toml" | head -1)
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
 package="${work}/rknit-wasm"
 mkdir -p "${package}"
-cp "${generated}"/* "${root}/LICENSE" "${root}/NOTICE.md" "${root}/THIRD-PARTY-LICENSES.md" "${package}/"
+cp "${generated}"/* "${root}/LICENSE" "${package}/"
 cp "${root}/bindings/wasm/README.md" "${package}/README.md"
+# Generate third-party license notices for rknit-wasm's wasm32 dependencies directly into the package.
+"${root}/bindings/third_party.sh" bindings/wasm wasm32-unknown-unknown "${package}/THIRD-PARTY-LICENSES.md"
 cat > "${package}/package.json" <<EOF
 {
   "name": "rknit-wasm",
   "version": "${version}",
-  "description": "ReadKnit for JavaScript: the engine as WebAssembly, run in a dedicated worker",
+  "description": "ReadKnit WebAssembly engine for JavaScript (designed to run in a dedicated Web Worker)",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/ReadKnit/rknit" },
   "type": "module",
   "main": "rknit_wasm.js",
   "types": "rknit_wasm.d.ts",
-  "files": ["rknit_wasm.js", "rknit_wasm.d.ts", "rknit_wasm_bg.wasm", "rknit_wasm_bg.wasm.d.ts", "NOTICE.md", "THIRD-PARTY-LICENSES.md"]
+  "files": ["rknit_wasm.js", "rknit_wasm.d.ts", "rknit_wasm_bg.wasm", "rknit_wasm_bg.wasm.d.ts", "THIRD-PARTY-LICENSES.md"]
 }
 EOF
 mkdir -p "${root}/dist"

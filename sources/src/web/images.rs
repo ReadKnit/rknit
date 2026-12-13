@@ -1,6 +1,5 @@
-//! Downloads the images a page shows into the document's assets. Each image
-//! that the content displays from the web becomes an asset, and the content
-//! is updated to reference it.
+//! Downloads remote images referenced by fetched pages into document assets,
+//! rewriting each image block to point to its local asset path.
 
 use super::Downloader;
 use rknit_api::contract::Result;
@@ -17,16 +16,16 @@ use url::Url;
 /// The folder of the downloaded images, in their asset paths.
 const MEDIA_FOLDER: &str = "Images";
 
-/// Downloads the images that the pages display from the web, concurrently,
-/// and updates the content (each page's blocks) to reference them. The
-/// observer is notified of the image count before the first download.
-/// `downloaded` maps the address of every image the document already has to
-/// its asset path, so each image is downloaded once. New images are added
-/// to it and to `assets`. With `only`, only the images named there are
-/// downloaded. An image that cannot be downloaded keeps its web address,
-/// and the fetch continues without it, unless the observer stops the fetch
-/// at that failure, in which case that error is returned. An image that
-/// failed with a transient error is added to `missing`, to be retried.
+/// Concurrently downloads remote images referenced in `pages` and rewrites
+/// each image's source to its local asset path.
+///
+/// The observer is notified of the image count before downloads begin.
+/// `downloaded` maps already-fetched image URLs to asset paths so each URL is
+/// downloaded at most once; new assets are appended to both `downloaded` and
+/// `assets`. When `only` is `Some`, only URLs present in that set are
+/// downloaded. Images that fail to download retain their remote URLs and the
+/// fetch continues unless the observer aborts on failure; transient failures
+/// are recorded in `missing` for later retry.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn download_images(
     pages: &mut [&mut [Block]],
@@ -169,7 +168,7 @@ enum Downloaded {
     /// The image, by the address of its largest copy.
     Image(String, Asset),
     Missing(Missing),
-    /// The observer stops the fetch at this failure.
+    /// The observer stops the fetch (cancelled, or stopped at a failure).
     Stop(Error),
 }
 
@@ -180,7 +179,7 @@ fn download_image(downloader: &dyn Downloader, url: &str) -> Result<(Vec<u8>, Mi
     // answer a `.png` address with a JPEG. The bytes determine the type.
     let mime_type = image_type_of(&data).ok_or_else(|| {
         rknit_api::contract::Error::new(format!(
-            "{} is not an image a book can hold (PNG, JPEG, GIF, SVG or WebP)",
+            "{} is not a supported image format (PNG, JPEG, GIF, SVG, or WebP)",
             url
         ))
     })?;

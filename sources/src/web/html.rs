@@ -198,7 +198,7 @@ fn image_copies(img: &NodeRef) -> Vec<String> {
     addresses
 }
 
-/// Returns whether `content` displays anything: text, code or an image.
+/// Returns whether `content` displays anything: text, code, an image or a formula.
 fn has_content(content: &[Inline]) -> bool {
     content.iter().any(|inline| match inline {
         Inline::Text { text } => !text.trim().is_empty(),
@@ -443,7 +443,7 @@ impl Blocks {
 
     fn finish(mut self) -> Vec<Block> {
         self.flush();
-        // Anchors after the last block are placed at its end.
+        // Anchors after the last block are attached to it, since no later block follows.
         if let Some(last) = self.blocks.last_mut() {
             last.anchors.append(&mut self.pending);
         }

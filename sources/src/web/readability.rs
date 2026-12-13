@@ -1,5 +1,5 @@
-//! Extracts the readable part of a page with readability, and removes the
-//! page's own title heading, because every renderer writes the title.
+//! Extracts readable article content via `readable-rs` and strips the page's
+//! duplicate title heading (since renderers emit the section title themselves).
 
 use super::dom::{normalize_text, parse_html_document, NodeExt, NodeRef};
 use super::math::with_formulas_as_mathml;
@@ -7,24 +7,24 @@ use super::UrlDesc;
 use kuchikikiki::iter::NodeIterator;
 use readable_rs::ExtractOptions;
 
-/// The readable part of one downloaded page.
+/// Extracted readable content and metadata for a single page.
 #[derive(Debug, Default, Clone)]
 pub struct Page {
-    /// The page's name from its `<title>`: its own title, often with the
-    /// site's name. Empty when it has none.
+    /// Text of the page's `<title>` element (often includes the site name);
+    /// empty if absent.
     pub name: String,
     pub title: String,
     pub by_line: String,
     pub site: String,
     pub published: String,
-    /// From the page's metadata, or its first paragraph when it has none.
+    /// Excerpt from page metadata, or the first paragraph if none is provided.
     pub description: String,
     pub language: String,
     pub content: Option<NodeRef>,
 }
 
-/// Extracts the readable part of `html`, the page at `url_desc`. The title
-/// the user gave the page takes precedence over the page's own.
+/// Extracts readable content from `html` for `url_desc`. A non-empty
+/// user-provided title in `url_desc` takes precedence over the page's title.
 pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
     let html = with_formulas_as_mathml(html);
     let html = html.as_ref();
@@ -39,9 +39,8 @@ pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
     );
     let page_title = normalize_text(product.title.as_str());
     let page = parse_html_document(html);
-    // readable-rs returns the content as a node of its own parser. It is
-    // serialized to HTML and parsed again with this crate's parser, so no type
-    // of readable-rs's parser is used past this line.
+    // Re-parse readable-rs's HTML output with our internal DOM parser so
+    // readable-rs node types never leak beyond this point.
     let content = product
         .content
         .as_ref()
@@ -139,7 +138,7 @@ fn repeats_title(heading: &str, title: &str) -> bool {
 /// Removes the page's own title heading from the content: the first
 /// top-level heading that matches one of `titles`. A sub-section with the
 /// same name as the page is kept. An `id` on the heading is kept at the same
-/// position, so links to it still point to the top.
+/// position, so links to it still resolve.
 fn remove_title_heading(content: &NodeRef, titles: &[&str]) {
     let headings = content
         .select("h1, h2, h3, h4, h5, h6")

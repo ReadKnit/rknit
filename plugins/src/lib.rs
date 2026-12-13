@@ -1,8 +1,6 @@
-//! The plugins bundled with ReadKnit's Rust clients: its ten formats, with one module for each kind
-//! of format. A client registers them, the same way a browser client registers the scripts it
-//! ships. A client passes them its own settings (`Settings`) and lists them in their groups
-//! (`Reading`, `Embedding / LLM-Friendly`, `PKB`, and `Cloud Docs`). Each plugin defines its
-//! format's name and what it writes.
+//! ReadKnit's ten built-in export formats, grouped by use case (`Reading`,
+//! `Embedding / LLM-Friendly`, `PKB`, and `Cloud Docs`). Clients configure
+//! them via [`Settings`] and register them with [`plugins`].
 
 pub mod chunks;
 pub mod epub;
@@ -20,7 +18,7 @@ use pkb::{LogseqPages, NotionZip, ObsidianVault, RoamJson, TextPack};
 use rknit_api::ir::Asset;
 use rknit_api::plugin::RendererPlugin;
 
-/// The groups in which a client lists the formats.
+/// Display groups for organizing export formats in clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExportGroupId {
     /// A. Reading (`epub`, `markdown`)
@@ -34,8 +32,7 @@ pub enum ExportGroupId {
 }
 
 impl ExportGroupId {
-    /// Returns the name of the folder that contains the group's formats when they are exported
-    /// together.
+    /// Subdirectory name used for this group when exporting multiple formats together.
     pub fn folder_name(self) -> &'static str {
         match self {
             ExportGroupId::Reading => "reading",
@@ -55,15 +52,15 @@ impl ExportGroupId {
     }
 }
 
-/// The client-specific settings that a client passes to ReadKnit's plugins, as its user set them.
+/// User-configured export settings passed to ReadKnit's built-in plugins.
 pub struct Settings<'a> {
-    /// The book's custom CSS, which the EPUB applies on top of the reader stylesheet
+    /// Custom CSS appended to the built-in EPUB reader stylesheet.
     pub css: String,
-    /// The cover of the EPUB
+    /// Optional EPUB cover image asset.
     pub cover: Option<Asset>,
-    /// The sizes of the embedding chunks
+    /// Chunking options for embedding exports (token budget, overlap, heading breadcrumbs, and image descriptions).
     pub chunks: ChunkConfig,
-    /// The tokenizer that counts the tokens of the embedding chunks
+    /// Tokenizer used to count tokens during embedding chunking.
     pub tokenizer: &'a dyn Tokenizer,
 }
 
@@ -78,8 +75,7 @@ impl Default for Settings<'_> {
     }
 }
 
-/// Returns ReadKnit's plugins in the order a client lists them, each with the group it is listed
-/// in.
+/// Returns all ten built-in plugins in display order, paired with their export group.
 pub fn plugins<'a>(settings: Settings<'a>) -> Vec<(ExportGroupId, Box<dyn RendererPlugin + 'a>)> {
     let Settings {
         css,

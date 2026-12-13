@@ -13,17 +13,17 @@ use tempfile::TempDir;
 
 const EXTENSION: &str = "abcdefghijklmnopabcdefghijklmnop";
 
-/// The host process, started the way a browser starts it for the extension.
+/// Spawned native-messaging host process, launched the same way a browser launches it.
 struct Host {
     host: Child,
     to_host: ChildStdin,
     from_host: ChildStdout,
     asked: u64,
-    /// Keeps the library and the files `share` installed until the host exits.
+    /// Keeps the temporary library and installed manifest directory alive until the host exits.
     folder: TempDir,
 }
 
-/// Runs `share` and returns the manifest it installed in `folder` for a browser.
+/// Runs `rknit share` into `folder` and returns the generated native-messaging manifest.
 fn shared(folder: &Path) -> Value {
     let shared = Command::new(env!("CARGO_BIN_EXE_rknit"))
         .arg("--library")

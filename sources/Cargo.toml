@@ -1,6 +1,6 @@
 [package]
 name = "rknit-sources"
-description = "The sources that ReadKnit reads into its IR, starting with the web: pages and their images"
+description = "Content sources for ReadKnit, starting with the web (HTML pages, tables of contents, and images)"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -23,7 +23,7 @@ roxmltree.workspace = true
 math-core.workspace = true
 
 # Threads and a blocking HTTP client are not available in a browser. There
-# the downloads run sequentially through the caller's downloader.
+# the engine requests downloads one at a time through the caller's downloader.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest.workspace = true
 threadpool.workspace = true

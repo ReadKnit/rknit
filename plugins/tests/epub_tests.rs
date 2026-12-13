@@ -32,7 +32,7 @@ fn laid_out_package() -> BTreeMap<String, Vec<u8>> {
     memory.files
 }
 
-/// Returns the name the plugin gives the test book's EPUB file: the book's name.
+/// Returns the expected `.epub` filename derived from the test book's title.
 fn epub_name() -> String {
     format!("{}.epub", safe_export_stem(&test_document().details.title))
 }
@@ -163,8 +163,8 @@ fn exported_epub_file() {
     }
 }
 
-/// An EPUB rendered in memory is byte for byte the same file as the one written to disk, and is
-/// named after the book.
+/// An EPUB rendered in memory must be byte-for-byte identical to the file
+/// written to disk and named after the book.
 #[test]
 fn an_epub_in_memory_is_the_epub_file() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("test_book");

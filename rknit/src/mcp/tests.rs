@@ -153,8 +153,9 @@ fn a_fetch_of_a_table_of_contents_leaves_out_the_excluded_pages_and_keeps_where_
         .unwrap()
         .sections;
     let outline = serde_json::to_string(&outline).unwrap();
-    // The six chapters that the handbook fixture includes were read. The pages
-    // it does not include appear as missing sections in their positions.
+    // The six remaining chapters that the handbook fixture includes (eight minus
+    // the two excluded) were read. The pages it does not include appear as
+    // missing sections in their positions.
     let missing_pages = book
         .document
         .missing

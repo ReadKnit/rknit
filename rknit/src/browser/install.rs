@@ -1,8 +1,8 @@
-//! Installs the host for a browser. A browser runs a native messaging host
-//! when it finds the host's manifest in a per-user folder, and only for the
-//! extensions the manifest lists. The manifest names a program without
-//! arguments, so it names a script written next to it, and the script runs
-//! `rknit` on the shared library.
+//! Native messaging host installer. A browser launches a native messaging host
+//! from its per-user manifest directory, restricted to the extension IDs
+//! listed in the manifest. Because manifests cannot pass command-line
+//! arguments directly, this installer writes a wrapper script alongside the
+//! manifest that invokes `rknit` with `--library` and `browser-host`.
 
 use rknit_core::contract::{Error, Result};
 use serde_json::json;
@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 /// The name the extension uses to request the host from the browser.
 pub const HOST_NAME: &str = "org.readknit.library";
 
-/// Returns the folder that `browser` (chrome, chromium, edge or brave) reads
-/// the user's native messaging hosts from, on macOS and Linux.
+/// Returns the per-user native messaging hosts directory for `browser`
+/// (`chrome`, `chromium`, `edge`, or `brave`) on macOS and Linux.
 pub fn hosts_folder(browser: &str) -> Result<PathBuf> {
     let (mac, linux) = match browser {
         "chrome" => ("Google/Chrome", "google-chrome"),
@@ -21,19 +21,22 @@ pub fn hosts_folder(browser: &str) -> Result<PathBuf> {
         "brave" => ("BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser"),
         other => {
             return Err(Error::new(format!(
-                "{} is no browser ReadKnit knows the folder of (chrome, chromium, edge, brave): name the folder it reads its native messaging hosts from with --into",
+                "{} is not a supported browser (chrome, chromium, edge, brave): pass its native messaging hosts folder with --into",
                 other
             )))
         }
     };
-    let home = std::env::var("HOME")
-        .map_err(|_| Error::new("No home folder to find the browser's in: name the folder with --into"))?;
+    let home = std::env::var("HOME").map_err(|_| {
+        Error::new(
+            "HOME is not set, so ReadKnit cannot find the browser's native messaging hosts folder: pass the folder with --into",
+        )
+    })?;
     let browsers = match std::env::consts::OS {
         "macos" => format!("{}/Library/Application Support/{}", home, mac),
         "linux" => format!("{}/.config/{}", home, linux),
         other => {
             return Err(Error::new(format!(
-                "ReadKnit does not know where a browser finds its native messaging hosts on {}",
+                "Unsupported OS {} for locating browser native messaging hosts; pass the directory with --into",
                 other
             )))
         }
@@ -46,21 +49,19 @@ fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// Returns whether `id` has the form of a browser extension id: 32 letters, a to p.
+/// Returns whether `id` is a valid Chromium extension ID (32 lowercase letters `a`–`p`).
 fn is_extension_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|letter| (b'a'..=b'p').contains(&letter))
 }
 
-/// Installs the host in `folder`, where a browser reads its native
-/// messaging hosts from, for the extensions with the ids `extensions`. It
-/// writes the script that runs `program` (`rknit`) on the library at
-/// `library`, and the manifest that names the script. Returns the
-/// manifest's path. Installing again replaces the previous installation:
-/// the last library and extensions given are the ones in effect.
+/// Installs the native messaging host in `folder` for the given `extensions`.
+/// Writes a wrapper script that invokes `program` (`rknit`) with `library` and
+/// `browser-host`, along with the browser manifest pointing to that script.
+/// Reinstalling overwrites any previous installation. Returns the manifest path.
 pub fn install(folder: &Path, program: &Path, library: &str, extensions: &[String]) -> Result<PathBuf> {
     if let Some(other) = extensions.iter().find(|id| !is_extension_id(id)) {
         return Err(Error::new(format!(
-            "{} is no extension's id: it is 32 letters, as the extension's Settings and the browser's extensions page show it",
+            "{} is not a valid extension id: expected 32 lowercase letters (a–p), as shown in the extension's Settings and on the browser's extensions page",
             other
         )));
     }

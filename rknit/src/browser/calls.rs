@@ -1,6 +1,7 @@
-//! The requests the extension makes to the library. Each one is a call on
-//! the library, and its response matches what the extension's own library
-//! (`rknit-wasm`'s `Library`) returns: the same fields with the same names.
+//! Requests sent by the browser extension to the native messaging host.
+//! Except for `Library` (which returns the library file path), each variant
+//! maps to a library operation whose response matches `rknit-wasm`'s `Library`
+//! with identical field names.
 
 use crate::browser::wire::Payload;
 use rknit_core::contract::{Error, Result};
@@ -9,12 +10,12 @@ use rknit_core::{FetchInto, Library};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// The head of a request: `{method, ...}`, with the method's parameters.
+/// JSON request header (`{method, ...}`) with method parameters.
 #[derive(Deserialize)]
 #[serde(tag = "method", rename_all = "camelCase")]
 enum Call {
-    /// Returns the path of the library file the host serves. Another client
-    /// is given this path to use the same library.
+    /// Returns the path of the library file served by this host, so other
+    /// clients (such as an MCP assistant) can open the same library.
     Library,
     Documents,
     Outline {
@@ -31,35 +32,35 @@ enum Call {
     DeleteDocument {
         id: i64,
     },
-    /// Returns a whole document. Its images are attached to the response's head.
+    /// Returns a full document with its image bytes sent as payload attachments.
     Document {
         id: i64,
     },
-    /// Stores a document that the extension read. Its images are attached to
-    /// the request's head. The document replaces `replacing`, or is stored
-    /// as a new one. For a new one, `details` holds the details the user set.
+    /// Stores a document fetched by the extension (image bytes are sent as
+    /// payload attachments). Replaces `replacing` if set, or creates a new
+    /// document using `details`.
     Store {
         document: Document,
         #[serde(default)]
         replacing: Option<i64>,
         #[serde(default)]
         details: Details,
-        /// Where the pages came from, stored with the document.
+        /// Serialized origin metadata stored with the document.
         #[serde(default)]
         source: String,
     },
-    /// Stores the result of reading again what document `id` was missing.
+    /// Stores the result of retrying missing items for document `id`.
     StoreMissingRead {
         id: i64,
         document: Document,
     },
 }
 
-/// Returns `document` with its images, which were sent as attachments.
+/// Attaches raw image bytes from the payload to `document`'s asset entries.
 fn with_images(mut document: Document, images: Vec<Vec<u8>>) -> Result<Document> {
     if images.len() != document.assets.len() {
         return Err(Error::new(format!(
-            "The document has {} images, and {} came with it",
+            "Document expects {} images, but {} attachments were received",
             document.assets.len(),
             images.len()
         )));
@@ -74,14 +75,10 @@ fn head(answer: impl Serialize) -> Result<Value> {
     serde_json::to_value(answer).map_err(|problem| Error::new(problem.to_string()))
 }
 
-/// Returns the response to `question`, using the library at `path`.
+/// Dispatches `question` against the library at `path` and returns the encoded response.
 pub fn answer(path: &str, question: Payload) -> Result<Payload> {
-    let call: Call = serde_json::from_value(question.head).map_err(|problem| {
-        Error::new(format!(
-            "ReadKnit on this computer does not know what the extension asks: {}",
-            problem
-        ))
-    })?;
+    let call: Call = serde_json::from_value(question.head)
+        .map_err(|problem| Error::new(format!("Unsupported request from browser extension: {}", problem)))?;
     let mut library = Library::open(path)?;
     let mut images = vec![];
     let result = match call {

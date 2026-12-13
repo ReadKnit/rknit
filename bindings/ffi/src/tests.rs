@@ -1,8 +1,8 @@
 use super::*;
 use std::sync::Mutex;
 
-/// Serves two pages that link to each other, and one image, instead of the
-/// app's web view.
+/// Serves two pages (the first linking to the second) and one image, instead of
+/// the app's web view.
 struct TwoPages;
 
 impl PageLoader for TwoPages {
@@ -38,12 +38,12 @@ impl PageLoader for TwoPages {
     }
 }
 
-/// Records what a fetch reports, and stops the fetch at the first failure.
+/// Test observer that records fetch callbacks and aborts on the first failure.
 #[derive(Default)]
 struct Recorder {
     downloads: Mutex<Vec<String>>,
     failures: Mutex<Vec<String>>,
-    /// The number of pages, then of images, that each batch announced
+    /// Announced page and image batch counts in callback order.
     told: Mutex<Vec<String>>,
 }
 

@@ -1,5 +1,5 @@
-//! IR → HTML. The output is well-formed XHTML, which EPUB chapter files require and every HTML
-//! reader accepts.
+//! IR to XHTML renderer. Produces well-formed XHTML compatible with both EPUB
+//! readers and standard HTML browsers.
 
 mod standalone;
 
@@ -7,17 +7,17 @@ pub use standalone::StandaloneHtml;
 
 use rknit_api::ir::*;
 
-/// The inputs that the HTML of a section's content depends on: the targets of its links and images,
-/// which depend on the file the HTML is written to.
+/// Callbacks that resolve link and image targets relative to the HTML file
+/// being written.
 pub struct Html<'a> {
-    /// Returns a link's `href` for that file
+    /// Resolves a link target to its `href` attribute value.
     pub href: &'a dyn Fn(&str) -> String,
-    /// Returns an image's `src` for that file, or `None` for an image the file cannot show, which
-    /// is then written as a link to the image
+    /// Resolves an image source to its `src` attribute value, or returns `None`
+    /// to render the image as a plain link instead.
     pub image_src: &'a dyn Fn(&ImageSource) -> Option<String>,
 }
 
-/// Uses every image's source unchanged: an asset's path, or any other image's URL.
+/// Returns each image source unchanged (its asset path or remote URL).
 pub fn image_src_as_is(source: &ImageSource) -> Option<String> {
     Some(match source {
         ImageSource::Asset { path } => path.clone(),
@@ -55,8 +55,8 @@ fn attribute(name: &str, value: &str, out: &mut String) {
     out.push('"');
 }
 
-/// Appends an empty element that only marks a position. It is used for an anchor that the element
-/// it names cannot carry itself.
+/// Appends an empty element with `id` to mark a position that no surrounding element can carry as
+/// its own `id`.
 fn anchor_marker(element: &str, id: &str, out: &mut String) {
     out.push('<');
     out.push_str(element);
@@ -263,7 +263,7 @@ impl Html<'_> {
                 },
                 Inline::LineBreak => out.push_str("<br />"),
                 Inline::Anchor { id } => anchor_marker("span", id, out),
-                // A reader that does not render MathML displays its text
+                // Set `alttext` (TeX source if present, else plain text) for readers that do not render MathML
                 Inline::Math {
                     mathml,
                     tex,

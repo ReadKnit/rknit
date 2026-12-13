@@ -614,7 +614,7 @@ impl RendererPlugin for ObsidianVault {
         PluginMetadata {
             id: "obsidian".to_string(),
             name: "Obsidian / Foam Vault".to_string(),
-            description: "YAML frontmatter, _Index.md MOC, [[Wikilinks#Heading]], and ![[Images]]. ReadKnit is not affiliated with Obsidian or Foam".to_string(),
+            description: "YAML frontmatter, _Index.md MOC, [[Wikilinks#Heading]], and ![[Images]]. ReadKnit is not affiliated with Obsidian or Foam.".to_string(),
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             approved_deps: vec![],

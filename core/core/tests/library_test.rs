@@ -1,5 +1,5 @@
-//! Tests that store books fetched from the test sites in a library. The
-//! books are listed, renamed, deleted and fetched again.
+//! Integration tests for storing, listing, renaming, deleting, and
+//! re-fetching books in a SQLite library using local site fixtures.
 
 #[path = "../../../fixtures/test_sites.rs"]
 #[allow(dead_code)]
@@ -36,7 +36,7 @@ fn downloader(site: &'static str) -> Arc<DownloaderFromLocalCache> {
     })
 }
 
-/// Returns a web source that reads the pages of a test site.
+/// Returns a `WebSource` backed by a local fixture site.
 fn web(site: &'static str, urls: Vec<UrlDesc>, follow_internal_links: bool) -> WebSource {
     WebSource {
         follow_internal_links,
@@ -92,7 +92,7 @@ fn documents_are_listed_renamed_and_deleted() {
         .unwrap();
     assert_eq!(library.document(handbook).unwrap().details.title, "The Tally Handbook");
 
-    // Deleting a book also deletes its sections and images, and no other book's
+    // Deleting a book removes its own sections and images without affecting other books.
     let before = library.document(handbook).unwrap();
     assert!(!before.assets.is_empty());
     library.delete_document(tutorials).unwrap();

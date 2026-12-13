@@ -1,7 +1,6 @@
-//! The library: a SQLite file that stores every document as IR, with its
-//! nested sections and its images. A document is read once from its source.
-//! It can then be rendered from the library any number of times, in any
-//! number of formats.
+//! SQLite-backed document library storing documents as IR alongside their
+//! nested sections, embedded images, and full-text search index. Documents are
+//! fetched once and can then be read, searched, or exported in any format.
 
 use super::search::{self, SearchHit};
 use crate::Stored;
@@ -49,27 +48,25 @@ CREATE TABLE IF NOT EXISTS assets (
 CREATE INDEX IF NOT EXISTS sections_parent ON sections(parent_id);
 "#;
 
-/// A document in the library, without its content.
+/// Metadata summary for a stored document (without section content or images).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DocumentSummary {
     pub id: i64,
     #[serde(flatten)]
     pub details: Details,
     pub section_count: u32,
-    /// Seconds since 1970-01-01 UTC
+    /// Creation timestamp (Unix seconds since 1970-01-01 UTC).
     pub created_at: i64,
-    /// The origin of the content, as JSON written by the app that read it,
-    /// so that the app can read the content again from the start; `null`
-    /// when unknown
+    /// Serialized JSON origin describing where the document's pages came from
+    /// so it can be refetched later (`"null"` if unknown).
     pub source: String,
-    /// The items the last read could not download, kept for a retry
+    /// Missing pages and transient image failures from the most recent fetch.
     pub missing: Vec<Missing>,
-    /// The sites of its pages that reserved them from AI uses, as its last
-    /// read found
+    /// Sites that declared AI or data-mining reservations during the fetch.
     pub reserved: Vec<Reservation>,
 }
 
-/// One section of a document's outline.
+/// Entry in a document's nested section outline.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OutlineSection {
     pub title: String,
@@ -78,7 +75,7 @@ pub struct OutlineSection {
     pub sections: Vec<OutlineSection>,
 }
 
-/// A document in the library with the outline of its sections.
+/// Document metadata together with its nested section outline.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DocumentOutline {
     pub id: i64,
@@ -86,19 +83,18 @@ pub struct DocumentOutline {
     pub sections: Vec<OutlineSection>,
 }
 
-/// The document that a read is stored into.
+/// Target destination when storing a fetched document.
 #[derive(Debug, Clone, Copy)]
 pub enum FetchInto<'a> {
-    /// A new document with the details the user provides. A detail the user
-    /// leaves empty takes the value the source proposes
+    /// Insert as a new document, falling back to source-inferred metadata for
+    /// any empty field in `Details`.
     NewDocument(&'a Details),
-    /// An existing document in the library, whose content is replaced and
-    /// whose details are kept
+    /// Replace sections and images of an existing document while keeping its
+    /// ID and metadata.
     Replacing(i64),
 }
 
-/// The user's saved documents: a SQLite file that stores each document as
-/// IR, with a full-text index of its sections.
+/// SQLite-backed library of saved documents with full-text search.
 pub struct Library {
     connection: Connection,
 }
@@ -236,16 +232,14 @@ impl SectionRow {
     }
 }
 
-/// Stores the changes that a read of the missing items of document
-/// `document_id` made to `document`:
+/// Persists updates produced by retrying missing items for `document_id`:
 ///
-/// - the sections whose row differs from the row `stored` has at the same
-///   position;
-/// - the images whose path is not in `had`;
-/// - the items that are still missing.
+/// - updates sections whose serialized row differs from `stored`;
+/// - inserts assets whose path is not already in `had`;
+/// - replaces the document's `missing` list.
 ///
-/// Every other row is left unchanged. The sections must be the stored
-/// sections, nested the same way.
+/// All other rows remain untouched. The section tree structure must match the
+/// stored document.
 fn store_changes(
     transaction: &rusqlite::Transaction,
     document_id: i64,
@@ -344,10 +338,8 @@ fn section_of(row: &Row, first: usize) -> Result<Section> {
 }
 
 impl Library {
-    /// Returns the path of the library file that the user's clients share. A
-    /// client uses it unless it is given another path. It is the path in the
-    /// `READKNIT_LIBRARY` environment variable, or otherwise the Mac app's
-    /// library file.
+    /// Returns the default shared library path: `READKNIT_LIBRARY` if set and
+    /// non-empty, otherwise the Mac app's default library file.
     pub fn shared_path() -> Result<String> {
         if let Some(named) = std::env::var("READKNIT_LIBRARY").ok().filter(|named| !named.is_empty()) {
             return Ok(named);
@@ -359,11 +351,11 @@ impl Library {
                     home
                 )
             })
-            .map_err(|_| Error::new("No home folder to find the library in: name the library file"))
+            .map_err(|_| Error::new("HOME is not set; specify the library path explicitly"))
     }
 
-    /// Opens the library stored in the file at `path`, and creates the file
-    /// if it does not exist.
+    /// Opens the SQLite library at `path`, creating parent directories and
+    /// initializing the schema if needed.
     pub fn open(path: &str) -> Result<Library> {
         if let Some(parent) = Path::new(path).parent() {
             std::fs::create_dir_all(parent)?;
@@ -378,10 +370,9 @@ impl Library {
         Ok(Library { connection })
     }
 
-    /// Reads `source` into the library, as a new document or as a
-    /// replacement for an existing one, and returns the document's id. It
-    /// reads the source, then calls `store`. A read that the tracker cancels
-    /// stores nothing.
+    /// Fetches `source` and stores the resulting document according to `into`,
+    /// recording `description` as its `source` origin. Returns the document ID.
+    /// Stores nothing if the tracker cancels the fetch.
     pub fn fetch(
         &mut self,
         source: &dyn Source,
@@ -396,16 +387,14 @@ impl Library {
         self.store(&document, into, description)
     }
 
-    /// Stores a document that a source read, as a new document or as a
-    /// replacement for an existing one, and returns its id. `description`
-    /// records where the content came from, so that it can be read again the
-    /// same way.
+    /// Stores a previously fetched [`Document`] according to `into`, saving
+    /// `description` as its origin JSON for future refetches, and returns the
+    /// document ID.
     ///
-    /// A read that fetched none of its pages stores nothing: it creates no
-    /// document of empty sections and does not empty an existing document.
-    ///
-    /// A client whose read and library run separately (a browser's workers)
-    /// reads, then calls `store`. Any other client calls `fetch`.
+    /// Fails without modifying the library if no page in `document` could be
+    /// read (preventing empty documents or wiping out an existing document).
+    /// Clients that run fetching and storage in separate workers call `store`
+    /// directly; other clients call [`Library::fetch`].
     pub fn store(&mut self, document: &Document, into: FetchInto, description: &str) -> Result<i64> {
         if has_no_page(document) {
             let why = document
@@ -424,9 +413,10 @@ impl Library {
         }
     }
 
-    /// Returns the sections of the library that contain every word of
-    /// `query`, best match first, at most `limit`. Only words of three
-    /// letters or more are searched for, and they match any part of a word.
+    /// Searches all sections in the library for those containing every word in
+    /// `query` (case- and accent-insensitive substring match), returning up to
+    /// `limit` hits ranked best match first. Words shorter than three
+    /// characters are ignored.
     pub fn search(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>> {
         search::search(&self.connection, query, limit)
     }
@@ -473,11 +463,11 @@ impl Library {
         Ok(())
     }
 
-    /// Reads the missing items of document `id` again with `source`, and
-    /// stores the items that arrived at their positions
-    /// (`store_missing_read`). An item that fails again stays missing.
-    /// Returns the items that are still missing. A read that the tracker
-    /// cancels stores nothing.
+    /// Retries downloading missing pages and images for document `id` via
+    /// `source`, storing each newly retrieved item at its original position
+    /// ([`Library::store_missing_read`]). Failed pages stay missing regardless
+    /// of error kind; failed images stay missing only on transient errors.
+    /// Returns the remaining missing items. Stores nothing if cancelled.
     pub fn read_missing(
         &mut self,
         id: i64,
@@ -493,20 +483,15 @@ impl Library {
         Ok(document.missing)
     }
 
-    /// Stores the result of a read of the missing items of document `id`.
-    /// `document` is the document as `Source::read_missing` left it. Only
-    /// the sections the read changed and the images it added are written,
-    /// with the items that are still missing.
-    ///
-    /// A client whose read and library run separately gets the document
-    /// (`document`), has its missing items read, then stores it with this
-    /// method.
+    /// Persists the changes produced by [`Source::read_missing`] for document
+    /// `id`: updates modified sections, inserts newly downloaded assets, and
+    /// replaces the `missing` list. Used directly by clients that run fetching
+    /// and storage in separate workers.
     pub fn store_missing_read(&mut self, id: i64, document: &Document) -> Result<()> {
-        // The stored document is read inside the transaction that changes
-        // it, so that no other client's write comes between the read and the
-        // write. The transaction takes the write lock before it reads. A
-        // transaction that read first would fail instead of waiting for
-        // another client's write to finish
+        // Read the stored document inside an IMMEDIATE write transaction so no
+        // concurrent writer can interleave between reading and updating. A
+        // deferred transaction that upgrades mid-flight would fail with
+        // SQLITE_BUSY instead of waiting for the other writer to commit.
         let transaction =
             rusqlite::Transaction::new_unchecked(&self.connection, rusqlite::TransactionBehavior::Immediate)
                 .stored()?;
@@ -629,10 +614,8 @@ impl Library {
         })
     }
 
-    /// Returns the section of document `id` at `display_order` (its position
-    /// in the outline, counted from 1), with its own content and without its
-    /// sub-sections. It gives one chapter to read without loading the rest
-    /// of the document or its images.
+    /// Returns the single section of document `id` at 1-based `display_order`
+    /// without its nested subsections, sibling sections, or images.
     pub fn section(&self, id: i64, display_order: u16) -> Result<Section> {
         let mut statement = self
             .connection
@@ -648,8 +631,8 @@ impl Library {
         }
     }
 
-    /// Returns document `id` as the document that renderers read: its
-    /// details, its sections with their content, and its images.
+    /// Loads the complete [`Document`] (metadata, nested sections, and image
+    /// assets) for document `id`.
     pub fn document(&self, id: i64) -> Result<Document> {
         let summary = self.summary(id)?;
         let sections = self.sections(
@@ -670,7 +653,7 @@ impl Library {
             assets.push(Asset {
                 path: row.get(0).stored()?,
                 mime_type: MimeType::named(&mime_type)
-                    .ok_or_else(|| Error::new(format!("Unknown type of asset in the library: {}", mime_type)))?,
+                    .ok_or_else(|| Error::new(format!("Unknown asset MIME type in library: {}", mime_type)))?,
                 data: row.get(2).stored()?,
             });
         }
@@ -747,8 +730,7 @@ mod tests {
         assert_eq!(error.cause, "None of the pages could be read");
         assert!(library.documents().unwrap().is_empty());
 
-        // A read in which every page is an empty placeholder, listed as
-        // missing, stores nothing either
+        // A document containing only empty missing-page placeholders must not be stored either.
         let gone = "https://example.com/gone";
         let only_missing = Document {
             sections: vec![Section {
@@ -895,7 +877,7 @@ mod tests {
         assert_eq!(library.summary(id).unwrap().missing.len(), 1);
         assert!(library.read_missing(id, &source, &progress).unwrap().is_empty());
         assert!(library.summary(id).unwrap().missing.is_empty());
-        // The sites' AI reservations stay as the read that created the document found them
+        // AI reservations recorded during the initial fetch are preserved after retrying missing items.
         assert_eq!(library.summary(id).unwrap().reserved, reserved);
         assert_eq!(library.document(id).unwrap().reserved, reserved);
         assert_eq!(plain_text(&library.section(id, 3).unwrap().blocks), "Now here.");

@@ -4,13 +4,13 @@
 //! Core chunking talks only to `Tokenizer`. `HeuristicTokenizer` estimates
 //! token counts in pure code with zero downloads; `TiktokenTokenizer` and
 //! `HfJsonTokenizer` count with the vocabulary of a `.tiktoken` or
-//! HuggingFace `tokenizer.json` file loaded at runtime; and a foreign binding
+//! Hugging Face `tokenizer.json` file loaded at runtime; and a foreign binding
 //! (`ffi`) can also implement `Tokenizer` directly.
 //!
 //! The loaded tokenizers apply the file's own merges, word pieces or unigram scores to text that is
 //! split approximately the way the model's reference tokenizer splits it. A count can therefore
 //! differ from the reference by a few tokens where the two split differently:
-//! - `.tiktoken` and ByteLevel BPE files share one splitter modelled on `cl100k_base`'s pattern. It
+//! - `.tiktoken` and ByteLevel BPE files share one splitter modeled on `cl100k_base`'s pattern. It
 //!   keeps a space separate from the punctuation after it, and makes none of `o200k_base`'s splits
 //!   at a change of case.
 //! - Of a `tokenizer.json`'s normalizers, only BERT's `lowercase` flag is applied: no accent
@@ -29,7 +29,7 @@ use std::collections::HashMap;
 pub enum TokenizerFormat {
     /// OpenAI `.tiktoken` lines: `<base64_token_bytes> <rank>`.
     Tiktoken,
-    /// HuggingFace `tokenizer.json` (BPE, WordPiece, or Unigram).
+    /// Hugging Face `tokenizer.json` (BPE, WordPiece, or Unigram).
     HuggingFaceJson,
 }
 
@@ -149,7 +149,7 @@ impl Tokenizer for HeuristicTokenizer {
                         break;
                     }
                 }
-                // Short words are 1 token; longer technical words split roughly every ~5 chars
+                // Short words (1-5 chars) are 1 token; longer words add 1 token per 5 chars
                 tokens += 1 + len.saturating_sub(1) / 5;
             } else if c.is_numeric() {
                 let mut digits = 1usize;
@@ -234,7 +234,7 @@ fn bpe_piece_count(piece: &[u8], ranks: &HashMap<Vec<u8>, u32>) -> usize {
     parts.len()
 }
 
-/// Splits `text` into `cl100k`/`o200k`-style pre-tokenization spans (returning
+/// Splits `text` into `cl100k_base`-style pre-tokenization spans (returning
 /// `(start_byte, end_byte)` ranges covering `text` in order) without regex lookahead.
 fn tiktoken_pieces(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
@@ -338,7 +338,7 @@ fn tiktoken_pieces(text: &str) -> Vec<(usize, usize)> {
                 i += end;
             }
         } else {
-            // Optional leading space was already handled; consume non-whitespace, non-alphanumeric symbols
+            // Consume non-whitespace, non-alphanumeric symbols (a preceding space is emitted separately above)
             let mut end = rest.len();
             for (offset, ch) in chars {
                 if ch.is_whitespace() || ch.is_alphabetic() || ch.is_numeric() {
@@ -465,7 +465,7 @@ fn longest_prefix_within(text: &str, max_tokens: usize, count: impl Fn(&str) -> 
     best
 }
 
-/// GPT-2 ByteLevel byte-to-unicode mapping used by HuggingFace ByteLevel BPE tokenizers.
+/// GPT-2 ByteLevel byte-to-unicode mapping used by Hugging Face ByteLevel BPE tokenizers.
 fn gpt2_byte_to_char() -> [char; 256] {
     let mut table = ['\0'; 256];
     let mut n = 0u32;
@@ -507,7 +507,7 @@ enum HfModel {
     },
 }
 
-/// Runtime HuggingFace `tokenizer.json` runner supporting BPE, WordPiece, and Unigram models.
+/// Runtime Hugging Face `tokenizer.json` runner supporting BPE, WordPiece, and Unigram models.
 pub struct HfJsonTokenizer {
     name: String,
     lowercase: bool,
@@ -520,7 +520,7 @@ pub struct HfJsonTokenizer {
 impl HfJsonTokenizer {
     pub fn from_bytes(name: impl Into<String>, bytes: &[u8]) -> Result<HfJsonTokenizer> {
         let root: Value = serde_json::from_slice(bytes)
-            .map_err(|e| Error::new(format!("Invalid HuggingFace tokenizer.json: {}", e)))?;
+            .map_err(|e| Error::new(format!("Invalid Hugging Face tokenizer.json: {}", e)))?;
         let model_obj = root
             .get("model")
             .ok_or_else(|| Error::new("tokenizer.json is missing a `model` object"))?;
@@ -559,7 +559,7 @@ impl HfJsonTokenizer {
             "Unigram" => parse_hf_unigram(model_obj)?,
             other => {
                 return Err(Error::new(format!(
-                    "Unsupported HuggingFace tokenizer model type `{}`",
+                    "Unsupported Hugging Face tokenizer model type `{}`",
                     other
                 )))
             }

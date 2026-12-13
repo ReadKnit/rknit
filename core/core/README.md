@@ -1,20 +1,17 @@
 # rknit-core
 
-The core of ReadKnit. It contains the library, a SQLite file that stores every document as IR, and the coordinator, which carries out the user's requests. It reaches a source through its trait and a renderer through the plugin contract ([rknit-api](https://github.com/ReadKnit/rknit/tree/main/core/api)). It names no export format: a client registers the plugins it exports with. ReadKnit's built-in Rust plugins are [rknit-plugins](https://github.com/ReadKnit/rknit/tree/main/plugins). The crate re-exports the IR, the contract and the web source.
+SQLite library storage, full-text search, and export coordinator for the ReadKnit engine. `rknit-core` depends only on the traits in [rknit-api](https://github.com/ReadKnit/rknit/tree/main/core/api) and hardcodes no export formats; clients register whatever plugins they need (such as [rknit-plugins](https://github.com/ReadKnit/rknit/tree/main/plugins)). It also re-exports `ir`, `contract`, and `web`.
 
-`Library` stores the documents:
+## Key APIs
 
-- **Fetch**: `fetch` reads a `Source` into a new document, or replaces an existing document. `read_missing` reads only the parts a document is missing. A client that reads in one place and keeps its library in another stores what it read with `store` and `store_missing_read`.
-- **Read**: `documents`, `summary`, `outline`, `section`, `document`.
-- **Search**: `search` finds the sections that contain every requested word, matching anywhere inside a word. Each result has an excerpt around its first match.
-- **Change**: `update_details`, `delete_document`.
+- **`Library`:**
+  - **Fetch and store:** `fetch`, `read_missing`, `store`, `store_missing_read`
+  - **Read:** `documents`, `summary`, `outline`, `section`, `document`
+  - **Search:** `search` (FTS5 trigram full-text search with ranked excerpts)
+  - **Modify:** `update_details`, `delete_document`
+  - **Shared path:** `Library::shared_path` (`READKNIT_LIBRARY`, or the default Mac app library path)
+- **Export:** `export` (single plugin, auto-zipping multi-file outputs) and `export_together` (bundles multiple plugins into one `.zip` archive).
 
-Two functions export documents. `export(&document, plugin, capabilities)` returns what a plugin writes for a document, as the single file that a client saves. `export_together` returns the output of several plugins as one zip. A file that a plugin writes outside its export is rejected.
+## License
 
-`Library::shared_path` returns the library file that the user's clients share: the file named by `READKNIT_LIBRARY`, otherwise the Mac app's.
-
-What a client supplies, and the sequence of calls, are described in [CONTEXT.md](https://github.com/ReadKnit/rknit/blob/main/CONTEXT.md), under *What a client does*.
-
-## Tests
-
-`cargo test -p rknit-core` tests storing, listing, changing and refetching documents. The tests that export every format are in [rknit-plugins](https://github.com/ReadKnit/rknit/tree/main/plugins).
+Released under the [MIT License](LICENSE).

@@ -1,5 +1,5 @@
 //! Guided catalog of supported embedding tokenizers, spec resolution
-//! (preset IDs, HuggingFace `org/model` slugs, URLs, or local files), and
+//! (preset IDs, Hugging Face `org/model` slugs, URLs, or local files), and
 //! on-demand disk caching beside the user's library.
 
 use crate::chunks::chunker::fnv1a_hex;
@@ -26,8 +26,8 @@ pub struct TokenizerPreset {
     pub models: Vec<String>,
     /// Runtime file format; `None` for the built-in zero-download `heuristic`.
     pub format: Option<TokenizerFormat>,
-    /// Canonical public URL to download the vocabulary file at runtime; empty
-    /// for `heuristic`.
+    /// Primary public URL used to download the vocabulary file at runtime;
+    /// empty for `heuristic`.
     pub download_url: String,
     /// Approximate download size in bytes (`0` for `heuristic`).
     pub size_bytes: u64,
@@ -35,7 +35,7 @@ pub struct TokenizerPreset {
 
 /// Returns the public URLs of the OpenAI `.tiktoken` encoding `id`, in the order they are tried, or
 /// none when the encoding is not a preset. OpenAI's own host is unreachable on many networks, so
-/// the HuggingFace and jsDelivr mirrors of the exact file come before it.
+/// the Hugging Face and jsDelivr mirrors of the exact file come before it.
 fn tiktoken_urls(id: &str) -> Vec<String> {
     let mirror_repo = match id {
         "cl100k_base" => "microsoft/Phi-3-small-8k-instruct",
@@ -153,7 +153,7 @@ pub enum ResolvedTokenizer {
         format: Option<TokenizerFormat>,
         path: String,
     },
-    /// A downloadable vocabulary file (preset, HuggingFace `org/model` slug, or direct URL).
+    /// A downloadable vocabulary file (preset, Hugging Face `org/model` slug, or direct URL).
     Remote {
         name: String,
         format: Option<TokenizerFormat>,
@@ -213,9 +213,9 @@ fn is_hf_repo_slug(spec: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// Returns the name of the tokenizer at `url`: its file name (`cl100k_base`), or, for a generic
-/// `tokenizer.json`, its HuggingFace `org/model` repository as the slug spec names it, or otherwise
-/// its folder name.
+/// Returns the name of the tokenizer at `url`: for a Hugging Face `tokenizer.json`, its
+/// `org/model` repository; for any other `tokenizer.*` file, its parent folder name; otherwise
+/// the file stem (e.g. `cl100k_base`), or `"custom"` when the URL has no path segments.
 fn name_of_url(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let segments: Vec<&str> = path
@@ -242,7 +242,7 @@ fn name_of_url(url: &str) -> String {
     }
 }
 
-/// Resolves a user-given `spec` (`"heuristic"`, preset ID, HuggingFace
+/// Resolves a user-given `spec` (`"heuristic"`, preset ID, Hugging Face
 /// `org/model` slug, direct URL, or local file path) into how to load it.
 pub fn resolve_tokenizer_spec(spec: &str) -> Result<ResolvedTokenizer> {
     let trimmed = spec.trim();
@@ -273,8 +273,8 @@ pub fn resolve_tokenizer_spec(spec: &str) -> Result<ResolvedTokenizer> {
             .into_iter()
             .filter(|mirror| mirror != trimmed)
             .collect();
-        // Two URLs may share a name (every HuggingFace file is a `tokenizer.json`), but must never
-        // share a cache file
+        // Two URLs may share a name (for example, different revisions of one Hugging Face repo or
+        // different hosts with the same file name), but must never share a cache file
         let digest = fnv1a_hex(trimmed.as_bytes());
         return Ok(ResolvedTokenizer::Remote {
             cache_file: cache_filename(&format!("{}-{}", name, &digest[..8]), format),
@@ -320,7 +320,7 @@ pub fn resolve_tokenizer_spec(spec: &str) -> Result<ResolvedTokenizer> {
 
     let known: Vec<String> = tokenizer_presets().into_iter().map(|p| p.id).collect();
     Err(Error::new(format!(
-        "Unknown tokenizer `{}`: give one of [{}], a HuggingFace `org/model` repo, a URL, or a local `.tiktoken` / `tokenizer.json` file",
+        "Unknown tokenizer `{}`: give one of [{}], a Hugging Face `org/model` slug, a URL, or a local `.tiktoken` / `tokenizer.json` file",
         trimmed,
         known.join(", ")
     )))
@@ -365,8 +365,9 @@ impl TokenizerCache {
         TokenizerCache { dir: dir.into() }
     }
 
-    /// Returns the `tokenizers` folder next to `library_path` (or `None` for `:memory:`), or the
-    /// folder that the `READKNIT_TOKENIZERS` environment variable names when it is set.
+    /// Returns `None` when `library_path` is empty or `:memory:`. Otherwise returns the folder
+    /// named by `READKNIT_TOKENIZERS` when non-empty, or the `tokenizers` folder next to
+    /// `library_path`.
     pub fn beside_library(library_path: &str) -> Option<TokenizerCache> {
         if library_path.is_empty() || library_path == ":memory:" {
             return None;
@@ -385,7 +386,8 @@ impl TokenizerCache {
         Some(TokenizerCache::at(base.join("tokenizers")))
     }
 
-    /// Returns the preset IDs whose vocabulary file is already cached on disk.
+    /// Returns the preset IDs ready to use offline: always `"heuristic"`, plus any preset whose
+    /// vocabulary file is cached on disk.
     pub fn cached_preset_ids(&self) -> HashSet<String> {
         let mut out = HashSet::new();
         out.insert("heuristic".to_string());
@@ -529,7 +531,7 @@ mod tests {
         }
         assert!(resolve_tokenizer_spec("not a valid spec!").is_err());
 
-        // Two HuggingFace files, both named `tokenizer.json`, are distinguished and cached
+        // Two Hugging Face files, both named `tokenizer.json`, are distinguished and cached
         // separately
         let hf_url = |repo: &str| format!("https://huggingface.co/{}/resolve/main/tokenizer.json", repo);
         let cached = |spec: &str| match resolve_tokenizer_spec(spec).unwrap() {

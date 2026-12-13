@@ -1,7 +1,7 @@
-//! The web as a source. It downloads pages, extracts their readable part,
-//! reads it into the IR, and downloads the images the pages show. The
-//! caller's `Downloader` fetches the pages, so a page can be fetched with a
-//! session the engine does not have.
+//! Web content source. Downloads pages, extracts readable article content into
+//! the IR, and downloads referenced images. Page fetching is delegated to a
+//! caller-provided `Downloader`, allowing clients to fetch pages using a user
+//! session the engine does not have access to.
 
 mod dom;
 pub mod html;
@@ -34,64 +34,61 @@ use std::sync::mpsc::channel;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// A page to fetch, and the pages to fetch as its sub-sections.
+/// A page to fetch along with any nested child pages.
 #[derive(Debug, Default, Clone, PartialEq, Deserialize, Serialize)]
 pub struct UrlDesc {
     pub url: String,
-    /// The section's title. If empty, the page's own title is used.
+    /// Section title override; if empty, the page's own title is used.
     #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub sub_urls: Vec<UrlDesc>,
 }
 
-/// The channel a read downloads through: the network, or a client's
-/// replacement for it (a web view with the user's session, a browser's
-/// `fetch`, or the files of a test).
+/// Transport abstraction used during a fetch: direct HTTP networking, or a
+/// client-provided alternative (such as an authenticated web view, browser
+/// `fetch`, or local test fixtures).
 pub trait Downloader: Send + Sync {
-    /// Returns the text at `url`: a page, a feed or a sitemap.
+    /// Returns the text at `url` (a web page, feed, or sitemap).
     fn download_url_content_as_string(&self, url: &str) -> Result<String>;
 
-    /// Returns whether `url` is a web page. A read calls this before it
-    /// downloads a page. A downloader that loads pages itself (a web view,
-    /// with a session the engine does not have) has nothing to check: whatever
-    /// it returns is the page.
+    /// Reports whether `url` resolves to an HTML page. Called before downloading
+    /// a page; downloaders that load pages directly (such as a web view with a
+    /// user session) can leave the default `true` implementation.
     fn is_html_url(&self, _url: &str) -> Result<bool> {
         Ok(true)
     }
 
-    /// Returns the bytes at `url`: an image.
+    /// Returns the raw bytes at `url` (for example, an image).
     fn download_url_content(&self, url: &str) -> Result<Vec<u8>>;
 
-    /// Announces the downloads a fetch is about to request. A downloader that
-    /// can run downloads concurrently starts them here, so each one is ready
-    /// when the fetch requests it. Without threads (WebAssembly in a browser)
-    /// the fetch requests downloads one at a time, and this call is how they
-    /// still run concurrently.
+    /// Announces the batch of URLs a fetch is about to request. Downloaders
+    /// that support concurrency can prefetch them here so each result is ready
+    /// when requested—especially in single-threaded WebAssembly environments
+    /// where the engine requests URLs sequentially.
     fn will_download(&self, _urls: &[String]) {}
 
-    /// Returns which of a site's requests to automated clients its client honors.
+    /// Returns which automated-access policies this downloader honors.
     fn courtesy(&self) -> Courtesy {
         Courtesy::default()
     }
 
-    /// Notifies the downloader that `site` (an origin) must not be requested
-    /// for `wait`, as the site asked, or not again during this read when
-    /// `wait` is `None`. A downloader that starts downloads ahead
-    /// (`will_download`) delays, or drops, the downloads for that site that it
-    /// has not started.
+    /// Notifies the downloader not to send further requests to `site` (an
+    /// origin) for `wait`, or for the remainder of the fetch when `wait` is
+    /// `None`. Downloaders that prefetch via `will_download` should delay or
+    /// cancel pending requests for that origin.
     fn hold(&self, _site: &str, _wait: Option<Duration>) {}
 }
 
-/// Which of a site's requests to automated clients a read honors. Every
-/// client honors all of them. A debug build of a client may skip some.
+/// Controls which site-requested automated-access policies a fetch honors.
+/// Production clients honor all policies by default; debug builds may disable
+/// selected checks.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Courtesy {
-    /// The site's `robots.txt`, for pages that no one chose individually (`robots`).
+    /// Honor the site's `robots.txt` for discovered pages not individually selected by the user (`robots`).
     pub robots: bool,
-    /// The delay the site requests between requests, and its refusals: a
-    /// site that keeps refusing is not requested again (`Retries`).
+    /// Honor `Retry-After` delays and stop requesting origins that repeatedly refuse connections (`Retries`).
     pub refusals: bool,
 }
 
@@ -149,29 +146,29 @@ fn referenced_urls(blocks: &[Block], page_url: &str) -> Vec<UrlDesc> {
     urls
 }
 
-/// Reads the pages named by `urls`, each with the pages named by its
-/// `sub_urls` as its sub-sections. With `follow_internal_links`, it also
-/// fetches the same-site pages they link to, into an appendix. A download
-/// that fails with a transient error is retried according to `retries`. A
-/// page of `urls` that still fails, for any reason, is kept as an empty
-/// section in its position. It is recorded in the document's `missing` with
-/// the reason, so the user can see it and retry it
-/// (`Source::read_missing`). An image that failed with a transient error is
-/// recorded the same way, and is displayed from the web in the meantime.
+/// Fetches the pages listed in `urls`, with each entry's `sub_urls` nested as
+/// child sections. When `follow_internal_links` is enabled, same-site pages
+/// linked from those sections are also fetched into an appendix.
+///
+/// Transient download failures are retried according to `retries`. Any
+/// requested page in `urls` that still fails is kept as an empty placeholder
+/// section and recorded in the document's `missing` list so it can be retried
+/// later via `Source::read_missing`. Images that fail transiently are recorded
+/// the same way and remain remote references until retried.
 pub struct WebSource {
     pub urls: Vec<UrlDesc>,
     pub follow_internal_links: bool,
-    /// How many pages and images are downloaded at the same time.
+    /// Maximum number of concurrent page or image downloads.
     pub jobs: usize,
     pub downloader: Arc<dyn Downloader>,
     pub retries: Retries,
 }
 
 impl WebSource {
-    /// Creates a read of `urls` through `downloader` with the default
-    /// settings: only the named pages, four downloads at a time, and retries
-    /// according to `Retries::default()`. With no pages, it reads what a
-    /// document is missing (`Source::read_missing`).
+    /// Creates a `WebSource` for `urls` using `downloader` with default
+    /// settings: only the specified pages, 4 concurrent downloads, and
+    /// `Retries::default()`. Pass an empty `urls` list when constructing a
+    /// source solely to call `Source::read_missing`.
     pub fn new(urls: Vec<UrlDesc>, downloader: Arc<dyn Downloader>) -> WebSource {
         WebSource {
             urls,
@@ -244,8 +241,9 @@ impl Source for WebSource {
     }
 
     /// Reads each missing page, with its images, into the empty section that
-    /// holds its position, then reads each missing image. Anything that fails
-    /// with a transient error again stays missing.
+    /// holds its position, then reads each missing image. A page that fails
+    /// again stays missing regardless of the error; an image stays missing
+    /// only when it fails with a transient error.
     fn read_missing(&self, document: &mut Document, progress: &Arc<dyn ProgressTracker>) -> Result<()> {
         let missing = std::mem::take(&mut document.missing);
         let mut fetch = self.fetch(progress);
@@ -293,7 +291,7 @@ fn fill_pages(
         if let Some(ReadPage { section: page, .. }) = read.pages.remove(&address) {
             section.blocks = page.blocks;
             section.attribution = page.attribution;
-            // A title the user gave the page is kept. The address was a placeholder for a missing title.
+            // Preserve a user-supplied title; only replace empty or placeholder-URL titles.
             if section.title == address || section.title.is_empty() {
                 section.title = page.title;
             }
@@ -316,67 +314,64 @@ fn blocks_of<'a>(sections: &'a mut [Section], pages: Option<&HashSet<String>>, i
     }
 }
 
-/// The reason a page that the read has not reached yet is missing from the
-/// document as read so far. The reason stays if the read stops before it
-/// reaches the page.
+/// Placeholder reason recorded for pages not yet fetched in an incremental
+/// `read_so_far` snapshot. Retained if the fetch stops early.
 const NOT_READ_YET: &str = "The fetch stopped before reading it";
 
-/// A page after it was read.
+/// A fetched and extracted page.
 #[derive(Clone)]
 struct ReadPage {
     section: Section,
-    /// The same-site pages it links to.
+    /// Same-site pages linked from this page's content.
     links: Vec<UrlDesc>,
-    /// The name the page gives itself (`readability::Page::name`).
+    /// The document `<title>` text (`readability::Page::name`).
     name: String,
 }
 
-/// The pages a download read, and the pages that failed with a transient
-/// error, by address.
+/// Fetched pages and recorded missing-page entries, keyed by URL.
 struct ReadPages {
     pages: HashMap<String, ReadPage>,
     missing: HashMap<String, Missing>,
 }
 
-/// Which failed pages a read keeps, each as an empty section in its position
-/// and listed as missing from the document.
+/// Policy for keeping failed pages as empty placeholder sections in the
+/// document's `missing` list.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum FailedPages {
-    /// Every failed page, for any reason: the pages the user requested.
+    /// Keep every failed page regardless of error kind (used for user-requested pages).
     Kept,
-    /// Only the pages that failed with a transient error: the pages the read
-    /// found itself and the user never chose (the linked pages).
+    /// Keep only transient failures (used for automatically followed internal links).
     KeptWhenTransient,
 }
 
-/// The outcome of downloading one page.
+/// Result of downloading a single page.
 enum PageDownload {
     Read(String, Box<ReadPage>),
     Missing(Missing),
-    /// The observer stops the fetch at this failure.
+    /// Fetch aborted by the tracker (cancelled or stopped on failure).
     Stop(Error),
 }
 
-/// A fetch in progress.
+/// In-progress web fetch state.
 struct Fetch<'a> {
     downloader: Arc<dyn Downloader>,
     jobs: usize,
     progress: &'a Arc<dyn ProgressTracker>,
-    /// Every page fetched so far, by its address without the fragment, with
-    /// the same-site pages it links to.
+    /// Pages fetched so far (keyed by fragment-free URL), mapped to their
+    /// outbound same-site links.
     visited: HashMap<String, Vec<UrlDesc>>,
-    /// The name the first page that was read and placed gives itself.
+    /// The `<title>` text of the first successfully fetched page.
     first_name: Option<String>,
-    /// The asset path of every image downloaded so far, by its address.
+    /// Asset paths of images already downloaded, keyed by source URL.
     downloaded: HashMap<String, String>,
     assets: Vec<Asset>,
     missing: Vec<Missing>,
 }
 
 impl<'a> Fetch<'a> {
-    /// Downloads the images that the sections and their nested sections show,
-    /// in one batch. With `only`, it downloads only the images named there.
-    /// With `pages`, it covers only the sections of those pages.
+    /// Downloads images referenced by `sections` (recursively) in one batch.
+    /// Restricts downloads to `only` image URLs and/or `pages` source URLs
+    /// when specified.
     fn images_of(
         &mut self,
         sections: &mut [Section],
@@ -420,7 +415,9 @@ impl<'a> Fetch<'a> {
     /// page that was read is in its position, and each page that failed or is
     /// not read yet is an empty section listed as missing. Nothing is offered
     /// until the first readable page has been read, because that page
-    /// determines the document's details.
+    /// determines the document's details (unless every requested page fails,
+    /// in which case an all-placeholder document is offered once all have
+    /// failed).
     fn offer_so_far(&self, urls: &[UrlDesc], read: &ReadPages) {
         fn in_order<'u>(urls: &'u [UrlDesc], into: &mut Vec<&'u UrlDesc>) {
             for url_desc in urls {
@@ -486,8 +483,8 @@ impl<'a> Fetch<'a> {
 
     /// Returns the pages in `read` as sections, nested as `urls` nests them.
     /// A page is placed once, at its first position. The pages nested under a
-    /// page that is not placed (it could not be read, or the book already has
-    /// it) take its position.
+    /// page that is not placed (it was omitted after failing, or the book
+    /// already has it) take its position.
     fn placed(&mut self, urls: &[UrlDesc], read: &mut ReadPages) -> Vec<Section> {
         let mut sections = vec![];
         for url_desc in urls {
@@ -530,14 +527,13 @@ impl<'a> Fetch<'a> {
         sections
     }
 
-    /// Downloads the pages named by `urls`, including nested ones, that are
-    /// not fetched yet, concurrently. It reads each one into a section, with
-    /// the same-site pages it links to. The tracker is notified of the page
-    /// count before the first download, and of each page when it is read or
-    /// fails. A URL that is not a page fails like a page. A failed page is
-    /// listed as missing according to `failed`. `told` is called with the
-    /// pages read so far each time a page arrives. If the tracker cancels the
-    /// read, no further page is downloaded and the read fails.
+    /// Concurrently downloads all unvisited pages in `urls` (including nested
+    /// `sub_urls`) and parses each into a section plus its outbound same-site
+    /// links. Notifies the progress tracker of the total count upfront and of
+    /// each success or failure as it completes; non-HTML URLs fail like page
+    /// errors, and failed pages are recorded as missing according to `failed`.
+    /// Invokes `told` after each page completes, and aborts immediately if the
+    /// tracker cancels the fetch.
     fn download_pages(&self, urls: &[UrlDesc], failed: FailedPages, told: &dyn Fn(&ReadPages)) -> Result<ReadPages> {
         fn not_fetched(
             urls: &[UrlDesc],
@@ -643,8 +639,8 @@ impl<'a> Fetch<'a> {
         Ok(read)
     }
 
-    /// Fetches the same-site pages that the sections link to, in reading order
-    /// and in one batch, and places them under an appendix that lists them.
+    /// Fetches same-site pages linked from `sections` in reading order and
+    /// appends them under a "Referenced Links" appendix section.
     fn referenced_pages_into(&mut self, sections: &mut Vec<Section>) -> Result<()> {
         fn sources_of(sections: &[Section], into: &mut Vec<String>) {
             for section in sections {
@@ -686,10 +682,9 @@ impl<'a> Fetch<'a> {
     }
 }
 
-/// Downloads one page and reads its readable part into a section, with the
-/// same-site pages it links to. A URL that is not a page (a file, according
-/// to its server's response) and a page with no readable content both fail
-/// with an error that says so, because there is nothing to read.
+/// Downloads a single page and extracts its readable content into a section
+/// along with outbound same-site links. Returns an error if the URL is not an
+/// HTML page or yields no readable content.
 fn read_page(url_desc: &UrlDesc, downloader: &dyn Downloader) -> Result<ReadPage> {
     if !downloader.is_html_url(url_desc.url.as_str())? {
         return Err(Error::new(format!("{} is not a web page", url_desc.url)));

@@ -1,22 +1,20 @@
-//! ReadKnit for JavaScript, as WebAssembly through wasm-bindgen. It is for a
-//! browser what `rknit-ffi` is for Swift. The core's types cross the
-//! boundary as plain JavaScript objects whose fields keep the engine's names
-//! (`section_count`, `lang_code`), so no type is declared twice.
+//! WebAssembly bindings for ReadKnit via `wasm-bindgen`, serving browser
+//! clients such as the Chrome extension. Core types cross the boundary as
+//! plain JavaScript objects keeping the engine's snake_case field names
+//! (`section_count`, `lang_code`).
 //!
-//! Every call blocks until it completes, as the engine's downloads do. Run
-//! the module in a dedicated worker whose `PageLoader` returns
-//! synchronously: a worker can wait with `Atomics.wait` while the page that
-//! started it loads a page. A retried download waits the same way, so the
-//! worker needs `SharedArrayBuffer`, which is available to a cross-origin
-//! isolated page or extension. In a browser, the downloads of a fetch run
-//! one after the other.
+//! All calls are synchronous and blocking, so run this module inside a
+//! dedicated Web Worker whose [`PageLoader`] blocks via `Atomics.wait` while
+//! the host page performs network requests. Retry backoffs also use
+//! `Atomics.wait` on a `SharedArrayBuffer`, requiring cross-origin isolation
+//! (or an extension context that permits `SharedArrayBuffer`).
 //!
-//! The library is in a file that only one worker can hold. A client that
-//! keeps the library readable while a fetch downloads therefore reads in
-//! another worker (`readPages`, `readPagesAgain`, `readMissingOf`, which
-//! need no library) and passes the document to the library's worker to store
-//! (`store`, `storeMissingRead`). `fetch`, `refetch` and `readMissing` do
-//! both in one call.
+//! Only one dedicated worker can open the OPFS SQLite library at a time. To
+//! keep the library readable during a fetch, run [`read_pages`],
+//! [`read_pages_again`], or [`read_missing_of`] in a separate fetch worker and
+//! pass the returned document to the library worker's [`Library::store`] or
+//! [`Library::store_missing_read`]. [`Library::fetch`], [`Library::refetch`],
+//! and [`Library::read_missing`] perform both steps in one call.
 #![cfg(target_arch = "wasm32")]
 
 use js_sys::{Array, Function, Object, Reflect, Uint8Array};
@@ -40,66 +38,64 @@ const INTERFACES: &str = r#"
 /** Classifies a failure by whether a retry may succeed. */
 export type ErrorCode = "unspecified" | "content_not_found" | "transient";
 
-/** The error that the engine throws, and the error that a `PageLoader`
- * throws: an `Error` whose message is the reason, with a `code`. A loader's
- * error may also set `status`, the HTTP status that the server returned, and
- * `retryAfter`, the number of seconds that the server's `Retry-After` header
- * requests. A read waits that long before it requests the site again. It
- * stops requesting a site that keeps returning 403 or 429. */
+/** Error thrown by the engine or by a `PageLoader`: a standard `Error` with a
+ * `code`. Loaders may also attach `status` (the HTTP status code) and
+ * `retryAfter` (delay in seconds from a `Retry-After` header). The engine
+ * honors `retryAfter` delays and stops requesting a site after repeated 403 or
+ * 429 refusals. */
 export interface ReadKnitError extends Error { code: ErrorCode; status?: number; retryAfter?: number }
 
-/** Which of a site's requests to automated clients a read honors. */
+/** Site-courtesy policies honored during a fetch. */
 export interface Courtesy {
-  /** Honor the site's `robots.txt`, for pages that no one chose individually */
+  /** Honor `robots.txt` for pages not explicitly selected by the user. */
   robots: boolean;
-  /** Honor the delay that the site requests, and its refusals */
+  /** Honor `Retry-After` delays and consecutive-refusal cutoffs. */
   refusals: boolean;
 }
 
-/** Downloads what the engine reads. It runs in the page, so it has the
- * user's session, which the engine does not have. Both methods return
- * synchronously. */
+/** Synchronous download adapter using the browser page's session cookies. */
 export interface PageLoader {
-  /** Returns the HTML of the page at `url`, once the page has loaded. */
+  /** Returns text at `url`: rendered page HTML, or plain text such as a feed,
+   * sitemap, `robots.txt`, or `tdmrep.json`. */
   page(url: string): string;
-  /** Returns the bytes of the file at `url`: an image that a page shows. */
+  /** Returns raw bytes at `url`, such as an image or tokenizer file. */
   file(url: string): Uint8Array;
-  /** Optional. Receives the URLs of the pages or files that a fetch is
-   * about to request one at a time, so that the loader can start the
-   * downloads concurrently. */
+  /** Optional. Receives upcoming batch URLs ahead of time so the loader can
+   * prefetch them concurrently before the engine requests them one by one. */
   willDownload?(urls: string[]): void;
-  /** Optional. Notifies the loader that `site` (an origin) must not be
-   * requested for `seconds`, as the site asked, or not again during this
-   * read when `seconds` is omitted. A loader that starts downloads ahead
-   * delays, or drops, the downloads for that site that it has not started. */
+  /** Optional. Notifies the loader to pause queued requests for `site` (an
+   * origin) for `seconds`, or drop remaining queued requests for the rest of
+   * this fetch when `seconds` is omitted. */
   hold?(site: string, seconds?: number): void;
-  /** Optional, for a debug build: which of a site's requests the read
-   * honors. When omitted, the read honors all of them. */
+  /** Optional (debug builds only): overrides which site-courtesy rules are
+   * honored. All rules are honored when omitted. */
   courtesy?: Courtesy;
 }
 
-/** One download of a fetch: a page or an image. */
+/** Single downloaded resource: a page or an image. */
 export interface Download {
   url: string;
-  /** `text/html` for a page; the image's media type for an image */
+  /** `"text/html"` for a page, or the image's MIME type. */
   media_type: string;
 }
 
-/** Tracks a fetch as it runs. If a method throws, the fetch stops and fails
- * with the thrown value. */
+/** Progress callback interface for a fetch. If `didDownload`, `didFail`,
+ * `willDownloadPages`, or `willDownloadImages` throws, the fetch aborts and
+ * rethrows that error; errors thrown by `wantsReadSoFar` or `readSoFar` are
+ * ignored. */
 export interface FetchObserver {
   didDownload(download: Download): void;
-  /** Returns whether the fetch continues without the failed download. */
+  /** Called when a download fails. Return `true` to continue without the
+   * failed item, or `false` to abort the fetch. */
   didFail(download: Download, reason: string): boolean;
   willDownloadPages(count: number): void;
   willDownloadImages(count: number): void;
-  /** Returns whether the observer accepts the document as read so far,
-   * which the fetch offers now. An observer without this method receives no
-   * document. */
+  /** Optional. Return `true` to receive a partial `Document` snapshot via
+   * `readSoFar` after the latest page arrives. */
   wantsReadSoFar?(): boolean;
-  /** Receives the document as read so far, when `wantsReadSoFar` returned
-   * `true`. The pages already read are in their positions. The pages not
-   * read yet are empty sections, listed in `missing`. */
+  /** Optional. Receives a partial `Document` when `wantsReadSoFar` returns
+   * `true`. Fetched pages appear in place; unread pages appear as empty
+   * placeholder sections listed in `missing`. */
   readSoFar?(document: Document): void;
 }
 
@@ -123,23 +119,22 @@ export interface Attribution {
   language: string;
 }
 
-/** A document, as the library stores it and as a plugin receives it. */
+/** Full document representation stored by the library and passed to plugins. */
 export interface Document {
   details: Details;
-  /** Identifies the document among others, for formats that include an identifier */
+  /** Unique document identifier for formats that require one. */
   identifier: string;
   date: { day: number; month: number; year: number };
-  /** In reading order, nested */
+  /** Top-level sections in reading order (nested). */
   sections: Section[];
-  /** The images that the content shows, referenced by `path` */
+  /** Embedded image assets referenced by `path`. */
   assets: { path: string; mime_type: "PNG" | "JPEG" | "SVG" | "GIF" | "WEBP"; data: Uint8Array }[];
-  /** The items that a read could not download, kept for a retry. Each is a
-   * page or an image. A missing page's section is empty in its position, and
-   * its `attribution.source` is the page's address */
+  /** Failed pages and transient image failures retained for retry. Each
+   * missing page has an empty placeholder section whose `attribution.source`
+   * matches `address`. */
   missing: { address: string; kind: "page" | "image"; reason: string }[];
-  /** The sites of its pages that, when the pages were read, reserved them
-   * from AI training or from text and data mining. Each entry names the file
-   * that states the reservation (`robots.txt` or `tdmrep.json`) */
+  /** Sites that declared AI training or text-and-data-mining reservations
+   * (`robots.txt` or `tdmrep.json`) when the document was fetched. */
   reserved: { site: string; file: string }[];
 }
 
@@ -150,16 +145,15 @@ export interface Section {
   sections: Section[];
 }
 
-/** A renderer written outside ReadKnit. `metadata` is what the user sees of
- * the plugin. `render` synchronously writes `document` to `output`, using
- * the capabilities that the user approved. */
+/** An external renderer plugin. `metadata` describes the plugin in the UI,
+ * and `render` synchronously writes `document` to `output` using the
+ * user-approved capabilities. */
 export interface ReadKnitPlugin {
   metadata: PluginMetadata;
   render(document: Document, capabilities: PluginCapabilities, output: PluginOutput): void;
 }
 
-/** A plugin's description of itself, and the dependencies that the user
- * must approve. */
+/** Plugin metadata shown to the user, including dependencies requiring approval. */
 export interface PluginMetadata {
   /** Lowercase letters, digits and `-`, starting with a letter */
   id: string;
@@ -178,31 +172,29 @@ export interface ApprovedDependency {
 
 export interface AssetDownload {
   asset_type: "media" | "json" | "text";
-  /** One of: this URL; a URL that the user enters, where the text describes
-   * what the URL is for; or one of the URLs that the page at this URL lists,
-   * chosen by the user */
+  /** One of: `{ url }` (a fixed URL), `{ user_selected_url }` (prompt text
+   * describing the URL the user should enter), or `{ options_from_website }`
+   * (a page URL listing choices for the user). */
   source: { url: string } | { user_selected_url: string } | { options_from_website: string };
 }
 
-/** Gives a plugin access to what the user approved. */
+/** Provides plugins access to user-approved dependencies. */
 export interface PluginCapabilities {
-  /** Returns the downloader of the asset that the user approved as
-   * `approvalId`. Throws if no asset was approved under that id. */
+  /** Returns the downloader for the dependency approved under `approvalId`.
+   * Throws if no dependency was approved with that ID. */
   downloader(approvalId: string): { download(): Uint8Array };
 }
 
-/** The destination that a plugin writes to, at paths the plugin chooses:
- * one file, or many. */
+/** Output sink a plugin writes to using relative paths (one file or many). */
 export interface PluginOutput {
   write(path: string, data: string | Uint8Array): void;
-  /** Writes a zip archive as the file at `path`. Each entry of `files` is
-   * `[path in the archive, data]`, and the entries are archived in the given
-   * order. */
+  /** Writes a zip archive at `path`. Each entry in `files` is
+   * `[archivePath, data]`, archived in the provided order. */
   zip(path: string, files: [string, string | Uint8Array][]): void;
 }
 
-/** A block of content, with the names that links target: the block's `id`,
- * and the `anchors` at the position where the block starts. */
+/** A content block with link targets: the block's `id` and any `anchors`
+ * positioned at the start of the block. */
 export type Block = { id?: string; anchors?: string[] } & (
   | { type: "heading"; level: number; content: Inline[] }
   | { type: "paragraph"; content: Inline[] }
@@ -340,10 +332,9 @@ fn from_js<T: for<'a> Deserialize<'a>>(value: JsValue) -> std::result::Result<T,
     serde_wasm_bindgen::from_value(value).map_err(|e| thrown(Error::new(e.to_string())))
 }
 
-/// The page's loader, which the engine's downloads go through. WebAssembly
-/// in a browser has one thread, so the loader is only ever called on the
-/// thread that owns it. That is what the engine's `Send + Sync` bounds
-/// require.
+/// Wraps the JS `PageLoader` for the engine. Because browser WebAssembly runs
+/// on a single thread, the loader is only ever invoked on its owning thread,
+/// making `unsafe impl Send + Sync` sound to satisfy the engine's trait bounds.
 struct Loader(PageLoader);
 
 unsafe impl Send for Loader {}
@@ -378,8 +369,9 @@ fn download_of(download: Download) -> JsValue {
     to_js(&download).unwrap_or(JsValue::NULL)
 }
 
-/// The page's observer of a fetch. Like `Loader`, it is called on the single
-/// thread. The first value it throws is kept and stops the read.
+/// Wraps the JS `FetchObserver`. Like `Loader`, it runs on a single thread.
+/// The first JS exception thrown by an observer callback is recorded and stops
+/// the fetch.
 struct Progress {
     observer: FetchObserver,
     threw: RefCell<Option<JsValue>>,
@@ -389,8 +381,7 @@ unsafe impl Send for Progress {}
 unsafe impl Sync for Progress {}
 
 impl Progress {
-    /// Keeps the value the observer threw when it was notified of the read
-    /// (`told`), unless it has thrown before.
+    /// Records the first JS exception thrown by an observer callback.
     fn told(&self, told: std::result::Result<(), JsValue>) {
         if let Err(threw) = told {
             self.threw.borrow_mut().get_or_insert(threw);
@@ -436,8 +427,8 @@ impl ProgressTracker for Progress {
     }
 }
 
-/// Runs `read` while `observer` tracks it, and returns its result. An
-/// observer that throws stops the read, which fails with the thrown value.
+/// Runs `read` with `observer` attached and returns its result. If the
+/// observer throws, the fetch stops and returns the thrown JS value.
 fn followed<T>(observer: FetchObserver, read: impl FnOnce(&Arc<dyn ProgressTracker>) -> Result<T>) -> Answer<T> {
     let progress = Arc::new(Progress {
         observer,
@@ -451,34 +442,30 @@ fn followed<T>(observer: FetchObserver, read: impl FnOnce(&Arc<dyn ProgressTrack
     }
 }
 
-/// The pages to fetch, and the document to fetch them into.
+/// Parameters for fetching pages or storing an already-fetched document.
 #[derive(Deserialize)]
 struct FetchRequest {
-    /// The pages, nested the same way as the document's sections; empty for
-    /// a request to store a document that was already read
+    /// Pages to fetch, mirroring the document's section hierarchy; empty when
+    /// storing a document that was already fetched.
     #[serde(default)]
     urls: Vec<UrlDesc>,
-    /// The document that the pages replace: its sections and images are
-    /// replaced and its details are kept. None for a new document.
+    /// Optional document ID to replace in place (replacing sections and images
+    /// while preserving metadata). `None` creates a new document.
     #[serde(default)]
     replacing: Option<i64>,
-    /// The details of a new document, as the user provides them; used for a
-    /// new document only
+    /// Metadata for a new document; ignored when `replacing` is set.
     #[serde(default)]
     details: Details,
-    /// The origin of the pages, as JSON that the page writes and reads back
-    /// to fetch them again the same way
+    /// Serialized origin JSON used to re-fetch the document later.
     #[serde(default)]
     source: String,
-    /// Whether to also fetch the pages of the same site that they link to,
-    /// into an appendix
+    /// Whether to also fetch linked same-site pages into an appendix.
     #[serde(default)]
     follow_internal_links: bool,
 }
 
 impl FetchRequest {
-    /// Returns the web source that reads the pages the request names,
-    /// through `loader`.
+    /// Builds a `WebSource` for this request's URLs using `loader`.
     fn source(&self, loader: PageLoader) -> WebSource {
         WebSource {
             follow_internal_links: self.follow_internal_links,
@@ -486,7 +473,7 @@ impl FetchRequest {
         }
     }
 
-    /// Returns the document that the request is stored into.
+    /// Returns whether this request creates a new document or replaces an existing one.
     fn fills(&self) -> FetchInto<'_> {
         match self.replacing {
             Some(id) => FetchInto::Replacing(id),
@@ -497,10 +484,9 @@ impl FetchRequest {
 
 type Answer<T> = std::result::Result<T, JsValue>;
 
-/// A plugin provided by JavaScript (`ReadKnitPlugin`). It renders like a
-/// native renderer: it receives the document, the capabilities that the user
-/// approved, and an output. Its writes are applied to the output it renders
-/// to after its `render` function returns.
+/// JavaScript plugin adapter (`ReadKnitPlugin`). Renders synchronously just
+/// like a native renderer: receives the document, approved capabilities, and
+/// an output sink whose writes are flushed after `render` returns.
 struct JsPlugin {
     metadata: PluginMetadata,
     plugin: JsValue,
@@ -517,7 +503,7 @@ fn data_of(data: &JsValue) -> Answer<Vec<u8>> {
     match data.as_string() {
         Some(text) => Ok(text.into_bytes()),
         None if data.is_instance_of::<Uint8Array>() => Ok(Uint8Array::new(data).to_vec()),
-        None => Err(thrown(Error::new("A plugin writes text or a Uint8Array"))),
+        None => Err(thrown(Error::new("Plugin output data must be a string or Uint8Array"))),
     }
 }
 
@@ -532,9 +518,8 @@ impl RendererPlugin for JsPlugin {
         capabilities: &dyn CapabilitiesProvider,
         output: &mut dyn RendererPluginOutput,
     ) -> Result<Rendering> {
-        // The approved assets that the plugin receives, as the capabilities
-        // provide them: each approved asset's bytes, or the error that
-        // explains why there are none
+        // Pre-resolve each approved dependency into its bytes (or error) before
+        // invoking the JS renderer.
         let assets: HashMap<String, Result<Vec<u8>>> = self
             .metadata
             .approved_deps
@@ -575,7 +560,7 @@ impl RendererPlugin for JsPlugin {
                 let name = entry
                     .get(0)
                     .as_string()
-                    .ok_or_else(|| thrown(Error::new("A file zipped is [path, data]")))?;
+                    .ok_or_else(|| thrown(Error::new("Each zipped entry must be a [path, data] pair")))?;
                 entries.push((name, data_of(&entry.get(1))?));
             }
             zips.borrow_mut().push((path, Written::Zip(entries)));
@@ -599,7 +584,7 @@ impl RendererPlugin for JsPlugin {
             .map_err(caught)?;
         if returned.is_instance_of::<js_sys::Promise>() {
             return Err(Error::new(
-                "The plugin renders asynchronously; the engine waits for none",
+                "The plugin renders asynchronously, which the engine does not support",
             ));
         }
         for (path, written) in written.take() {
@@ -672,14 +657,13 @@ fn exported(exported: Exported) -> Answer<JsValue> {
     Ok(out.into())
 }
 
-/// Checks a plugin's metadata against the contract and returns it. The
-/// metadata is read as JSON, which rejects a field that the contract does
-/// not have.
+/// Deserializes and validates plugin metadata against the contract, rejecting
+/// any unknown fields.
 fn checked(metadata: JsValue) -> Answer<PluginMetadata> {
     let text = js_sys::JSON::stringify(&metadata)?.as_string().unwrap_or_default();
     let metadata: PluginMetadata = serde_json::from_str(&text).map_err(|error| {
         thrown(Error::new(format!(
-            "The plugin's metadata is not the contract's: {}",
+            "The plugin's metadata does not match the contract: {}",
             error
         )))
     })?;
@@ -699,7 +683,7 @@ impl Library {
     pub async fn open(name: String) -> Answer<Library> {
         sahpool::install::<sqlite_wasm_rs::WasmOsCallback>(&OpfsSAHPoolCfg::default(), true)
             .await
-            .map_err(|e| thrown(Error::new(format!("The browser's storage is not available: {}", e))))?;
+            .map_err(|e| thrown(Error::new(format!("Browser OPFS storage is unavailable: {}", e))))?;
         Ok(Library(rknit_core::Library::open(&name).map_err(thrown)?))
     }
 
@@ -722,7 +706,7 @@ impl Library {
 
     /// Returns the sections of the library that contain every word of
     /// `query`, best match first, at most `limit`. Only words of three
-    /// letters or more are searched for, and they match any part of a word.
+    /// characters or more are searched for, and they match any part of a word.
     /// Each result is `{ document_id, document_title, display_order, title,
     /// excerpt: [{ text, matched }] }`.
     pub fn search(&self, query: String, limit: u32) -> Answer<JsValue> {
@@ -758,10 +742,10 @@ impl Library {
         Ok(id as f64)
     }
 
-    /// Stores a document that `readPages`, `readPagesAgain` or another
-    /// worker read, as `request` specifies (`{replacing, details, source}`,
-    /// the same as for `fetch`), and returns its id. A read that fetched
-    /// none of its pages stores nothing and fails.
+    /// Stores a document fetched outside the library (via `readPages`,
+    /// `readPagesAgain`, or another worker) using the same `{replacing,
+    /// details, source}` request fields as `fetch`, and returns its document
+    /// ID. Fails without storing if the document has no fetched pages.
     pub fn store(
         &mut self,
         #[wasm_bindgen(unchecked_param_type = "Document")] document: JsValue,
@@ -797,17 +781,9 @@ impl Library {
         to_js(&document.missing)
     }
 
-    /// Fetches a document again from the start through `loader`, the same
-    /// way it was created, and replaces it in place. Its pages are
-    /// discovered again as they are now:
-    ///
-    /// - the links that were given; or
-    /// - the table of contents of the same kind, or the links in the parts
-    ///   of the page that were picked, without the pages that were excluded
-    ///   and with the new pages.
-    ///
-    /// Fails for a document that does not record where its pages came from.
-    /// Returns the document's id.
+    /// Re-fetches a document from its stored origin through `loader`, replacing
+    /// its sections and images in place while preserving its ID and metadata.
+    /// Fails if the document has no recorded origin. Returns the document ID.
     pub fn refetch(&mut self, id: f64, loader: PageLoader, observer: FetchObserver) -> Answer<f64> {
         let kept = self.0.summary(id as i64).map_err(thrown)?.source;
         let source = Origin::of(&kept)
@@ -819,9 +795,9 @@ impl Library {
         Ok(id)
     }
 
-    /// Reads the missing items of a document again through `loader`, and
-    /// stores the items that arrived at their positions. Returns the items
-    /// that are still missing.
+    /// Retries missing pages and images for document `id` through `loader`,
+    /// storing each newly retrieved item at its original position, and returns
+    /// any items still missing.
     #[wasm_bindgen(js_name = readMissing, unchecked_return_type = "Document[\"missing\"]")]
     pub fn read_missing(&mut self, id: f64, loader: PageLoader, observer: FetchObserver) -> Answer<JsValue> {
         let source = WebSource::new(vec![], Arc::new(Loader(loader)));
@@ -830,13 +806,11 @@ impl Library {
         })?)
     }
 
-    /// Exports a document in the format of `plugin` (a `ReadKnitPlugin`).
-    /// `assets` are the assets downloaded for the dependencies the user
-    /// approved, by approval id. Returns `{filename, bytes}`. If the plugin
-    /// wrote a single file, the export is that file, under the name the
-    /// plugin gave it. Otherwise the export is a zip of the files, in a
-    /// folder named after the document. The zip is named after the document
-    /// and the plugin's id.
+    /// Exports a document using `plugin` (`ReadKnitPlugin`) and its approved
+    /// dependency `assets` (keyed by approval ID), returning `{filename, bytes}`.
+    /// If the plugin writes a single top-level file, that file is returned
+    /// directly under its chosen filename; otherwise all emitted files are
+    /// zipped under a folder named after the document (`<title>.<id>.zip`).
     #[wasm_bindgen(js_name = exportPlugin)]
     pub fn export_plugin(
         &self,
@@ -847,32 +821,31 @@ impl Library {
         export_of(&self.0.document(id as i64).map_err(thrown)?, plugin, assets)
     }
 
-    /// Exports a document in the formats of several plugins, as one zip:
-    /// `{filename, bytes}`. `exports` is `[{plugin, assets, folder}]`. Each
-    /// entry is a plugin and its assets, the same as for `exportPlugin`, and
-    /// the folder of the zip that its format goes in. A plugin's single file
-    /// is in its folder, under the name the plugin gave it. The files of a
-    /// plugin that wrote several are in a subfolder of that folder, named
-    /// with the plugin's id. `every` indicates that the plugins are all the
-    /// formats the client has, and the zip is named accordingly.
+    /// Exports a document across multiple plugins into a single zip archive
+    /// (`{filename, bytes}`). Each entry in `exports` is
+    /// `{plugin, assets, folder}`: single-file plugins go directly inside
+    /// `folder`, while multi-file plugins go into `<folder>/<plugin-id>/`.
+    /// Setting `every` to `true` names the archive `<title>-all-formats.zip`.
     #[wasm_bindgen(js_name = exportPlugins)]
     pub fn export_plugins(&self, id: f64, exports: JsValue, every: bool) -> Answer<JsValue> {
         export_together_of(&self.0.document(id as i64).map_err(thrown)?, exports, every)
     }
 }
 
-/// Exports `document` in the format of `plugin`, which receives `assets`.
+/// Exports `document` through `plugin` with pre-downloaded `assets`.
 fn export_of(document: &Document, plugin: JsValue, assets: JsValue) -> Answer<JsValue> {
     exported(rknit_core::export(document, &plugin_of(plugin)?, &assets_of(assets)?).map_err(thrown)?)
 }
 
-/// Exports `document` in the formats of the plugins in `exports`, as one zip.
+/// Exports `document` through all plugins in `exports` as a single zip archive.
 fn export_together_of(document: &Document, exports: JsValue, every: bool) -> Answer<JsValue> {
     let mut plugins = vec![];
     for export in Array::from(&exports) {
-        let folder = Reflect::get(&export, &"folder".into())?
-            .as_string()
-            .ok_or_else(|| thrown(Error::new("A plugin exported with others has the folder it is kept in")))?;
+        let folder = Reflect::get(&export, &"folder".into())?.as_string().ok_or_else(|| {
+            thrown(Error::new(
+                "Each plugin exported with others must specify a `folder` string",
+            ))
+        })?;
         let plugin = plugin_of(Reflect::get(&export, &"plugin".into())?)?;
         plugins.push((plugin, assets_of(Reflect::get(&export, &"assets".into())?)?, folder));
     }
@@ -914,7 +887,7 @@ pub fn export_plugins_of(
 /// Reads the pages that `request` names (`{urls, follow_internal_links}`,
 /// the same as for `fetch`) through `loader`, without a library. Returns the
 /// document, to pass to `Library.store`. The document's details come from
-/// its first page.
+/// its first readable page.
 #[wasm_bindgen(js_name = readPages, unchecked_return_type = "Document")]
 pub fn read_pages(request: JsValue, loader: PageLoader, observer: FetchObserver) -> Answer<JsValue> {
     let request: FetchRequest = from_js(request)?;
@@ -922,10 +895,9 @@ pub fn read_pages(request: JsValue, loader: PageLoader, observer: FetchObserver)
     document_of(&followed(observer, |progress| source.read(progress))?)
 }
 
-/// Reads a document's pages again as they are now, through `loader`. The
-/// pages are discovered from `source`, the JSON stored with the document, as
-/// `refetch` does. Returns the document, to pass to `Library.store` as the
-/// replacement for the document that `source` was stored with.
+/// Re-fetches a document's pages from its stored origin JSON (`source`)
+/// through `loader` without opening a library. Pass the returned `Document`
+/// to `Library.store` with `{ replacing: id, source }`.
 #[wasm_bindgen(js_name = readPagesAgain, unchecked_return_type = "Document")]
 pub fn read_pages_again(source: String, loader: PageLoader, observer: FetchObserver) -> Answer<JsValue> {
     let source = Origin::of(&source)
@@ -934,11 +906,9 @@ pub fn read_pages_again(source: String, loader: PageLoader, observer: FetchObser
     document_of(&followed(observer, |progress| source.read(progress))?)
 }
 
-/// Returns the pages that a document would be fetched again from, as they
-/// are now, without reading them. The pages are discovered from `source`,
-/// the JSON stored with the document, through `loader`, as `readPagesAgain`
-/// discovers them. The result is `[{url, title, sub_urls}]`, so that a
-/// client can tell which pages are new.
+/// Discovers the current page list (`[{url, title, sub_urls}]`) from a
+/// document's stored origin JSON (`source`) without downloading the chapters,
+/// so clients can check for newly published pages.
 #[wasm_bindgen(js_name = pagesAgain)]
 pub fn pages_again(source: String, loader: PageLoader) -> Answer<JsValue> {
     let pages = Origin::of(&source)
@@ -947,10 +917,9 @@ pub fn pages_again(source: String, loader: PageLoader) -> Answer<JsValue> {
     to_js(&pages)
 }
 
-/// Returns the same pages as `pagesAgain`, for a check that the user did not
-/// request (the check of a watched source). Unlike `pagesAgain`, it throws,
-/// and downloads nothing more, when the site's `robots.txt` asks automated
-/// clients not to fetch the page that lists them.
+/// Background-check variant of `pagesAgain` for watched sources. Respects the
+/// site's `robots.txt` and throws without downloading further pages if the
+/// listing page is disallowed.
 #[wasm_bindgen(js_name = pagesUnasked)]
 pub fn pages_unasked(source: String, loader: PageLoader) -> Answer<JsValue> {
     let pages = Origin::of(&source)
@@ -959,9 +928,9 @@ pub fn pages_unasked(source: String, loader: PageLoader) -> Answer<JsValue> {
     to_js(&pages)
 }
 
-/// Reads the missing items of `document` (from `Library.document`) into it,
-/// through `loader`. Returns the document as the read left it, to pass to
-/// `Library.storeMissingRead`.
+/// Retries missing pages and images on a detached `Document` (from
+/// `Library.document`) through `loader` and returns the updated `Document` to
+/// pass to `Library.storeMissingRead`.
 #[wasm_bindgen(js_name = readMissingOf, unchecked_return_type = "Document")]
 pub fn read_missing_of(
     #[wasm_bindgen(unchecked_param_type = "Document")] document: JsValue,
@@ -994,17 +963,15 @@ pub fn discover_toc(page_html: String, page_url: String, search_site: bool, load
     to_js(&found)
 }
 
-/// Returns the links in `html`, a part of the page at `page_url` that the
-/// user picked: the web pages they lead to, each listed once, nested the
-/// same way as the markup.
+/// Extracts deduplicated web page links from a user-selected HTML fragment
+/// (`html`) on `page_url`, preserving the markup's nesting hierarchy.
 #[wasm_bindgen(js_name = linksInHtml)]
 pub fn links_in_html(html: String, page_url: String) -> Answer<JsValue> {
     to_js(&toc_discovery::links_in_html(&html, &page_url))
 }
 
-/// Returns a plugin's metadata (`PluginMetadata`) if a client can display it
-/// and request its dependencies. Otherwise throws an error that states the
-/// reason.
+/// Validates plugin `metadata` against the contract and returns the normalized
+/// `PluginMetadata`, or throws an Error explaining why it was rejected.
 #[wasm_bindgen(js_name = checkPluginMetadata, unchecked_return_type = "PluginMetadata")]
 pub fn check_plugin_metadata(
     #[wasm_bindgen(unchecked_param_type = "PluginMetadata")] metadata: JsValue,

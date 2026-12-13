@@ -1,6 +1,6 @@
 [package]
 name = "rknit-wasm"
-description = "ReadKnit for JavaScript, as WebAssembly through wasm-bindgen"
+description = "WebAssembly bindings for ReadKnit via wasm-bindgen"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "rknit-api"
-description = "The interfaces between ReadKnit's parts: the content IR, the contract that a source and a renderer implement, and the plugin contract"
+description = "Core interfaces for ReadKnit: content IR, source and renderer contracts, and the plugin API"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

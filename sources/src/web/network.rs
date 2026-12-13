@@ -67,13 +67,13 @@ fn seconds_of_http_date(date: &str) -> Option<u64> {
 }
 
 /// Sends `request` and returns the server's response when it is a success.
-/// The error messages name the operation on `url`: `refused` when the server
-/// responds with a failure status, `unanswered` when the request could not
+/// The error messages name the operation on `url`: `on_status` when the server
+/// responds with a non-success status, `unanswered` when the request could not
 /// be sent or answered.
-fn send(request: RequestBuilder, url: &str, refused: &str, unanswered: &str) -> Result<Response> {
+fn send(request: RequestBuilder, url: &str, on_status: &str, unanswered: &str) -> Result<Response> {
     let response = request.send().map_err(|e| {
         Error::with_details(
-            format!("Error while {}: {} because {}", unanswered, url, e),
+            format!("Error while {} {}: {}", unanswered, url, e),
             sending_error_code(&e),
         )
     })?;
@@ -85,7 +85,7 @@ fn send(request: RequestBuilder, url: &str, refused: &str, unanswered: &str) -> 
             .and_then(|wait| wait.to_str().ok())
             .and_then(retry_after);
         return Err(Error::of_http_status(
-            format!("Server error: {} while {}: {}", status.as_str(), refused, url),
+            format!("HTTP {} while {} {}", status.as_str(), on_status, url),
             status.as_u16(),
             retry_after,
         ));
@@ -97,7 +97,7 @@ fn send(request: RequestBuilder, url: &str, refused: &str, unanswered: &str) -> 
 /// the connection failed. A retry may succeed.
 fn cut_short(url: &str, error: reqwest::Error) -> Error {
     Error::with_details(
-        format!("Error while copying content of: {} because {}", url, error),
+        format!("Error while reading response from {}: {}", url, error),
         ErrorCode::Transient,
     )
 }
@@ -120,7 +120,7 @@ pub fn download_url_content_as_string(url: &str) -> Result<String> {
 /// Returns whether `url` is a web page, based on the content type its
 /// server returns for a HEAD request, after following redirects.
 pub fn is_html_url(url: &str) -> Result<bool> {
-    let asked = "trying to find the content type of the url";
+    let asked = "checking the content type of";
     let response = send(client().head(url), url, asked, asked)?;
     Ok(response
         .headers()

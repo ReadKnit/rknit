@@ -1,11 +1,7 @@
-//! Reads what a site's `robots.txt` asks of automated clients. Pages that a
-//! person chose are fetched as chosen, as a browser does. Pages that no one
-//! chose individually are subject to the file:
-//! - the pages a sitemap offers as a table of contents,
-//! - the pages followed from a chosen page's links,
-//! - the check of a watched source.
-//!
-//! A site with no `robots.txt`, or one that cannot be read, has no rules.
+//! Parses and evaluates `robots.txt` rules. Pages explicitly chosen by a user
+//! are fetched as requested; automated discovery and background fetches honor
+//! `robots.txt` (`sitemap.xml` discovery, followed internal links, and watched-
+//! source checks). Missing or unreadable `robots.txt` files impose no rules.
 
 use super::Downloader;
 use url::Url;

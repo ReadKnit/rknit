@@ -289,7 +289,7 @@ impl RendererPlugin for LogseqPages {
         PluginMetadata {
             id: "logseq".to_string(),
             name: "Logseq Outliner".to_string(),
-            description: "Namespaced pages/*.md with property:: headers and outliner block trees. ReadKnit is not affiliated with Logseq".to_string(),
+            description: "Namespaced pages/*.md with property:: headers and outliner block trees. ReadKnit is not affiliated with Logseq.".to_string(),
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             approved_deps: vec![],

@@ -15,7 +15,7 @@ impl RendererPlugin for Jsonl {
         PluginMetadata {
             id: "jsonl".to_string(),
             name: "Sections JSONL (.jsonl)".to_string(),
-            description: "One JSON record per chapter with plain text, XHTML, and metadata".to_string(),
+            description: "One JSON record per section with plain text, XHTML, and metadata.".to_string(),
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             approved_deps: vec![],

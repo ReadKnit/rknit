@@ -1,6 +1,5 @@
-//! The destination a renderer writes a document to (`Output`), and the
-//! naming helpers that renderers share. Every renderer that writes one file
-//! per section points the links between sections to its own files (`Links`).
+//! Output abstractions (`Output`, `Disk`, `Memory`) and shared naming and
+//! date-formatting helpers used by renderers.
 
 use crate::contract::{Error, Result};
 use crate::ir::Section;
@@ -8,21 +7,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// The destination a renderer writes its files to.
+/// Output sink where a renderer writes generated files.
 pub trait Output {
-    /// Writes `content` as the file at `path`, relative to the output. The
-    /// path is the file's folders and its name, separated by `/`. The empty
-    /// path is the output itself, for a client that saves a single file.
+    /// Writes `content` to `path` relative to the output root (using `/`
+    /// separators). An empty `path` writes directly to the output target for
+    /// single-file exports.
     fn write(&mut self, path: &str, content: &[u8]) -> Result<()>;
-    /// Returns the location of the output, which the paths of a rendering
-    /// are relative to.
+    /// Returns the output root path (reported directly by [`Rendering::at`]),
+    /// or an empty string for in-memory outputs.
     fn location(&self) -> String;
 }
 
-/// Checks that `path` names a file inside an output, whatever the output is.
-/// A valid path is a name, or folders and a name separated by `/`. No part
-/// is empty, `.` or `..`. The path contains no `\\`, which some unzip tools
-/// treat as a separator.
+/// Validates that `path` stays strictly inside an output directory: forward-slash
+/// segments only, with no empty, `.`, or `..` segments and no `\` characters
+/// (which some unzip tools treat as path separators).
 pub(crate) fn inside(path: &str) -> Result<()> {
     let names = |part: &str| !matches!(part, "" | "." | "..");
     if path.contains('\\') || !path.split('/').all(names) {
@@ -105,15 +103,15 @@ impl Rendering {
     }
 }
 
-/// The publication date of the page a section was read from, used to credit
-/// the page.
+/// Parsed publication date of a section's source page, formatted for
+/// attribution lines.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Published {
-    /// The date in readable form: "2 September 2019" for a date the source
-    /// states in ISO 8601, otherwise the date as the source states it
+    /// Human-readable date ("2 September 2019" for ISO 8601 inputs, or the
+    /// raw date string otherwise).
     pub text: String,
-    /// The day in ISO 8601 ("2019-09-02"), when the source states the date
-    /// in ISO 8601
+    /// ISO 8601 calendar date (`YYYY-MM-DD`) when the source provided an
+    /// ISO 8601 timestamp or date.
     pub date: Option<String>,
 }
 
@@ -132,8 +130,8 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// Returns the publication date of the page `section` was read from, as its
-/// source states it, or `None` if the source does not state one.
+/// Parses the publication date from `section.attribution.published`, returning
+/// `None` if absent or blank.
 pub fn published(section: &Section) -> Option<Published> {
     let stated = section.attribution.published.trim();
     if stated.is_empty() {

@@ -1,12 +1,11 @@
-//! Helpers that sources and renderers use to read a document beyond its raw
-//! data: its sections in reading order, the page that a section represents
-//! when the read could not fetch it, and the text of its content.
+//! Document traversal and inspection helpers for sources and renderers:
+//! flattening sections in reading order, resolving missing-page placeholders,
+//! sanitizing anchor IDs, visiting inline nodes, and extracting plain text.
 
 use crate::ir::{Block, BlockKind, Definition, Document, Inline, Missing, MissingKind, Section};
 
-/// Returns every section of `document` in reading order, including
-/// sub-sections. A section's position in this list, counted from 1, is its
-/// display order.
+/// Returns every section of `document` in reading order, including nested
+/// subsections. A section's 1-based index in this list is its display order.
 pub fn sections_in_order(document: &Document) -> Vec<&Section> {
     fn collect<'a>(sections: &'a [Section], out: &mut Vec<&'a Section>) {
         for section in sections {
@@ -19,9 +18,8 @@ pub fn sections_in_order(document: &Document) -> Vec<&Section> {
     out
 }
 
-/// Returns the missing page that `section` represents, if the read of
-/// `document` could not fetch that page. Such a section is an empty
-/// placeholder for the page.
+/// Returns the [`Missing`] page record corresponding to `section`, if its
+/// source page failed to fetch and `section` is an empty placeholder.
 pub fn missing_page<'a>(document: &'a Document, section: &Section) -> Option<&'a Missing> {
     document
         .missing
@@ -29,18 +27,18 @@ pub fn missing_page<'a>(document: &'a Document, section: &Section) -> Option<&'a
         .find(|item| item.kind == MissingKind::Page && item.address == section.attribution.source)
 }
 
-/// Returns whether the read of `document` fetched none of its pages: every
-/// section represents a page that could not be read, or the document has no
-/// sections.
+/// Returns `true` if no pages were fetched for `document` (either it has no
+/// sections or every section is a missing-page placeholder).
 pub fn has_no_page(document: &Document) -> bool {
     sections_in_order(document)
         .into_iter()
         .all(|section| missing_page(document, section).is_some())
 }
 
-/// Converts `raw` into an anchor that every format accepts as an id: letters,
-/// digits, `-`, `_` and `.`, starting with a letter. Any other character
-/// becomes `-`.
+/// Converts `raw` into an ASCII anchor id: letters, digits, `-`, `_` and `.`,
+/// starting with a letter (prefixed with `id-` when needed). Leading and
+/// trailing whitespace is trimmed, blank input returns an empty string, and
+/// any other character becomes `-`.
 pub fn anchor_id(raw: &str) -> String {
     let cleaned: String = raw
         .trim()
@@ -74,8 +72,8 @@ fn visit_inline_mut(inline: &mut Inline, visit: &mut impl FnMut(&mut Inline)) {
     }
 }
 
-/// Calls `visit` with every inline of `blocks`, including nested ones, in
-/// reading order.
+/// Visits every [`Inline`] in `blocks` (including nested inlines) in reading
+/// order.
 pub fn visit_inlines(blocks: &[Block], visit: &mut impl FnMut(&Inline)) {
     fn inlines(content: &[Inline], visit: &mut impl FnMut(&Inline)) {
         content.iter().for_each(|inline| visit_inline(inline, visit))
@@ -102,8 +100,8 @@ pub fn visit_inlines(blocks: &[Block], visit: &mut impl FnMut(&Inline)) {
     }
 }
 
-/// Calls `visit` with every inline of `blocks`, including nested ones, so
-/// that it can change them in place.
+/// Mutably visits every [`Inline`] in `blocks` (including nested inlines) in
+/// reading order.
 pub fn visit_inlines_mut(blocks: &mut [Block], visit: &mut impl FnMut(&mut Inline)) {
     fn inlines(content: &mut [Inline], visit: &mut impl FnMut(&mut Inline)) {
         content.iter_mut().for_each(|inline| visit_inline_mut(inline, visit))
@@ -132,8 +130,8 @@ pub fn visit_inlines_mut(blocks: &mut [Block], visit: &mut impl FnMut(&mut Inlin
     }
 }
 
-/// Returns the text of `content` without markup. An image is represented by
-/// its description (`alt`).
+/// Extracts plain text from `content` without markup, using each image's
+/// `alt` text as its text representation.
 pub fn inlines_text(content: &[Inline]) -> String {
     fn write(content: &[Inline], out: &mut String, after_image: &mut bool) {
         for inline in content {
@@ -170,8 +168,8 @@ pub fn inlines_text(content: &[Inline]) -> String {
     out
 }
 
-/// Returns the text of `blocks` without markup, with each block as its own
-/// paragraph.
+/// Extracts plain text from `blocks` without markup, separating blocks with
+/// blank lines.
 pub fn plain_text(blocks: &[Block]) -> String {
     let mut parts: Vec<String> = vec![];
     for block in blocks {

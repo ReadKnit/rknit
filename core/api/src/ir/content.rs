@@ -1,48 +1,48 @@
-//! The content of a section: blocks of inline content. Text is stored as
-//! readable text with its whitespace collapsed, except in code, where every
-//! space and line break is preserved.
+//! Section content model: structured blocks of inline elements. Prose
+//! whitespace is collapsed; code blocks and inline code preserve exact spaces
+//! and line breaks.
 
 use serde::{Deserialize, Serialize};
 
-/// A block of content, with the names that links and citations refer to it
-/// by. Each name is unique in its section.
+/// A content block along with the section-unique anchor IDs that links and
+/// citations can target.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Block {
-    /// The name of the block itself
+    /// The block's own anchor ID, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Names of the position where the block starts: the names of an element
-    /// around the block, or of an element that was omitted just before it
+    /// Additional anchor IDs marking the start of this block (for example,
+    /// from wrapper elements or a stripped heading just before it).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<String>,
     #[serde(flatten)]
     pub kind: BlockKind,
 }
 
-/// The kind of a block, with its content. In JSON, `type` names the kind in
-/// snake case: `{"type": "heading", "level": 2, "content": […]}`.
+/// Tagged block variants. Serialized with a snake_case `"type"` field
+/// (for example, `{"type": "heading", "level": 2, "content": […]}`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BlockKind {
-    /// Level 1 to 6
+    /// Section heading (level 1 through 6).
     Heading { level: u8, content: Vec<Inline> },
-    /// A run of inline content on its own
+    /// Standalone paragraph of inline content.
     Paragraph { content: Vec<Inline> },
-    /// Each item is a list of blocks. An ordered list counts from `start`
+    /// Ordered or unordered list; each item contains nested blocks.
     List {
         ordered: bool,
         start: u32,
         items: Vec<Vec<Block>>,
     },
-    /// Content that the source quotes from elsewhere
+    /// Block quotation.
     Quote { blocks: Vec<Block> },
-    /// `language` is empty when the source does not specify one
+    /// Preformatted code block (`language` is empty if unspecified).
     Code { language: String, text: String },
-    /// Terms and their descriptions, in the order the source gives them
+    /// Definition list of terms and descriptions in source order.
     Definitions { entries: Vec<Definition> },
-    /// Rows of cells, with a caption that is empty when the source has none
+    /// Table with optional caption and rows of cells.
     Table { caption: Vec<Inline>, rows: Vec<Vec<Cell>> },
-    /// A break between two parts of the content: a horizontal rule
+    /// Horizontal thematic break.
     Rule,
 }
 

@@ -137,9 +137,10 @@ struct Written {
     text: String,
 }
 
-/// The inputs that the Markdown of a section's content depends on: the targets of its links, and
-/// the anchors that some link points to. Markdown has no `id`s, so each of those anchors gets an
-/// `<a id>` of its own. An image keeps its source: an asset's path, or any other image's URL.
+/// Context for rendering a section's IR blocks to Markdown: resolves link
+/// destinations and emits `<a id="..."></a>` markers only for anchors in
+/// `linked_anchors` (since Markdown has no native block IDs). Images keep
+/// their original source (asset path or remote URL).
 pub struct Markdown<'a> {
     pub href: &'a dyn Fn(&str) -> String,
     pub linked_anchors: &'a HashSet<String>,
@@ -250,8 +251,8 @@ impl Markdown<'_> {
             BlockKind::Rule => push(markup("---".to_string())),
         }
         if !anchor.is_empty() {
-            // The anchor goes on the first line of the block it names when that line is text,
-            // otherwise on a line of its own before the block
+            // Place the anchor inline on the block's first line when it is plain text;
+            // otherwise emit it on its own line immediately before the block.
             match own.first_mut() {
                 Some(first) if first.is_text => first.text = format!("{}{}", anchor, first.text),
                 _ => own.insert(0, text(anchor)),
@@ -366,7 +367,7 @@ impl Markdown<'_> {
                 }
             }
             // Math is written as TeX between dollar signs, which Markdown math extensions parse.
-            // When the page provided no TeX, its text is written instead.
+            // When the page provided no TeX, the formula's plain text is written instead.
             Inline::Math { tex, text, display, .. } => {
                 let tex = tex.split_whitespace().collect::<Vec<_>>().join(" ");
                 if tex.is_empty() {

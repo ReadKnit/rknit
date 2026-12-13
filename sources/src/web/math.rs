@@ -13,7 +13,8 @@ use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 use rknit_api::ir::Inline;
 use std::borrow::Cow;
 
-/// Markers that appear only in a page with rendered formulas.
+/// Substrings present in pages with rendered or unrendered formulas, used to
+/// skip HTML parsing when none appear.
 const DRAWN: [&str; 5] = [
     "mjx-container",
     "katex",
@@ -25,7 +26,7 @@ const DRAWN: [&str; 5] = [
 /// Selects a whole rendered formula: from MathJax 3 and 4, KaTeX, Wikipedia, MathJax 2.
 const DRAWINGS: &str = r#"mjx-container, .katex, .mwe-math-element, [id^="MathJax-Element-"][id$="-Frame"]"#;
 
-/// Returns `html` with each rendered formula replaced by a `<math>` element.
+/// Returns `html` with each rendered or unrendered formula replaced by a `<math>` element.
 pub(crate) fn with_formulas_as_mathml(html: &str) -> Cow<'_, str> {
     if !DRAWN.iter().any(|marker| html.contains(marker)) {
         return Cow::Borrowed(html);
@@ -33,7 +34,7 @@ pub(crate) fn with_formulas_as_mathml(html: &str) -> Cow<'_, str> {
     let page = parse_html_document(html);
     let tex = LatexToMathML::new(MathCoreConfig::default(), vec![]).ok();
     for drawing in elements(&page, DRAWINGS) {
-        // A rendering nested inside another one was already replaced with it.
+        // A rendering nested inside another one was already replaced along with it.
         if !in_document(&drawing) {
             continue;
         }
@@ -184,9 +185,9 @@ pub(crate) fn formula(math: &NodeRef) -> Option<Inline> {
     })
 }
 
-/// Returns whether an attribute is not a MathML attribute: one that a page
-/// sets on MathML only for its own scripts and styles, or one with a name
-/// that HTML allows and XML does not (`@click`, `:value`).
+/// Returns whether an attribute should be stripped from MathML: page-level
+/// styling, scripting, link, namespace or annotation attributes, or names
+/// that are not plain ASCII MathML attribute names (`@click`, `:value`).
 fn is_page_attribute(name: &str) -> bool {
     matches!(
         name,
@@ -305,9 +306,9 @@ fn is_spaced(operator: &str) -> bool {
     )
 }
 
-/// Returns the closest plain-text form of a MathML element: `x²`, `x_i`,
-/// `(a + b)/c`, `√(x)`. Subscripts and superscripts are written as Unicode
-/// sub- and superscript characters when every character has one.
+/// Returns the closest plain-text form of a MathML element: `x²`, `xᵢ`,
+/// `β_c`, `(a + b)/c`, `√(a + b)`. Subscripts and superscripts are written
+/// as Unicode sub- and superscript characters when every character has one.
 fn text_of(node: &NodeRef) -> String {
     let Some(name) = node.element_name() else {
         return match node.data() {
@@ -381,7 +382,7 @@ fn text_of(node: &NodeRef) -> String {
     }
 }
 
-/// Returns `text` in brackets when it is more than one term.
+/// Returns `text` in parentheses when it is more than one term.
 fn grouped(text: &str) -> String {
     let single = text.chars().count() <= 1 || !text.chars().any(|c| c.is_whitespace() || "+-−=/,·×".contains(c));
     if single {

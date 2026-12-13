@@ -1,10 +1,8 @@
-//! `rknit`: the ReadKnit command-line program. It is a client of the core
-//! like any other (`CONTEXT.md`, *What a client does*): each command calls
-//! the core directly. This program adds only the command line, progress
-//! reporting on stderr, and the result printed on stdout. `rknit mcp` serves
-//! the library to an AI assistant instead (`mcp`). `rknit browser-host`
-//! serves it to a browser extension (`browser`), after `rknit share` has
-//! installed the host for that browser.
+//! `rknit`: the ReadKnit command-line tool. Each subcommand delegates
+//! directly to `rknit-core`, adding only argument parsing, progress output on
+//! stderr, and formatted results on stdout. `rknit mcp` exposes the library
+//! over the Model Context Protocol (`mcp`), and `rknit browser-host` serves it
+//! to the browser extension (`browser`) once installed via `rknit share`.
 
 mod browser;
 mod mcp;
@@ -14,7 +12,7 @@ mod tests;
 use clap::{Args, Parser, Subcommand};
 use rknit_core::contract::{Disk, Error, Following, Output, ProgressTracker, Rendering, Result};
 use rknit_core::ir::{Details, Missing, MissingKind};
-use rknit_core::web::toc_discovery::{discover_toc, TocCandidate};
+use rknit_core::web::toc_discovery::{discover_toc, TocCandidate, TocSource};
 use rknit_core::web::{DefaultDownloader, Downloader, Origin, UrlDesc, WebSource};
 use rknit_core::{FetchInto, Library, OutlineSection};
 use rknit_plugins::chunks::{
@@ -31,20 +29,19 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-/// Turns web pages into books. Fetches pages into a library and exports its
-/// books in Reading, Embedding, PKB, and Cloud Doc formats.
+/// Turn web pages into books. Fetch pages into a local library and export them
+/// to Reading, Embedding, PKB, and Cloud Doc formats.
 #[derive(Parser)]
 #[command(name = "rknit", version)]
 struct Cli {
-    /// The library file [default: the path in READKNIT_LIBRARY, otherwise the Mac app's library]
+    /// Path to the library file [default: READKNIT_LIBRARY, or the Mac app's default library]
     #[arg(long, global = true, value_name = "FILE")]
     library: Option<String>,
-    /// Debug builds only: fetch pages that a site's robots.txt disallows
+    /// Debug builds only: ignore site robots.txt rules when fetching
     #[cfg(debug_assertions)]
     #[arg(long, global = true)]
     ignore_robots: bool,
-    /// Debug builds only: do not wait the delay a site requests between
-    /// requests, and keep requesting from a site that keeps refusing
+    /// Debug builds only: ignore Retry-After delays and keep requesting after repeated refusals
     #[cfg(debug_assertions)]
     #[arg(long, global = true)]
     ignore_refusals: bool,
@@ -52,8 +49,8 @@ struct Cli {
     command: Command,
 }
 
-/// A downloader for debug builds. It can ignore a site's robots.txt and
-/// refusals, which every other downloader honors.
+/// Downloader wrapper for debug builds that can override robots.txt and
+/// refusal handling.
 #[cfg(debug_assertions)]
 struct Debugging {
     inner: Arc<dyn Downloader>,
@@ -89,164 +86,151 @@ impl Downloader for Debugging {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Lists the tables of contents found for a page, numbered from 1
+    /// List candidate tables of contents found on a page (numbered from 1)
     Toc {
         url: String,
-        /// Also list the pages of each table of contents, nested
+        /// Include the nested list of pages in each table of contents
         #[arg(long)]
         pages: bool,
-        /// Print them as JSON
+        /// Output as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Fetches pages into a new book and prints its id
+    /// Fetch pages into a new book and print its ID
     Fetch(Fetch),
-    /// Lists the books in the library, newest first
+    /// List books in the library, newest first
     List {
-        /// Print them as JSON
+        /// Output as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Shows a book: its details, its source, its missing pages and images,
-    /// and its outline with each section's number
+    /// Show a book's metadata, source, missing items, and numbered outline
     Show {
         id: i64,
-        /// Print it as JSON
+        /// Output as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Searches every book for sections that contain all of the given words,
-    /// matching any part of a word, best match first. Each result shows its
-    /// book, its section number, and the surrounding text with the matched
-    /// words marked **like this**
+    /// Search all books for sections containing every given word (substring
+    /// match), ranked best match first
     Search {
-        /// The words to search for, each at least three letters long
+        /// Words to search for (each at least three characters long)
         #[arg(required = true, value_name = "WORD")]
         words: Vec<String>,
-        /// The maximum number of sections to list
+        /// Maximum number of matching sections to print
         #[arg(long, value_name = "N", default_value_t = 20)]
         limit: u32,
-        /// Print them as JSON
+        /// Output as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Prints one section of a book as Markdown
+    /// Print one section of a book as Markdown
     Read {
         id: i64,
-        /// The section's number in the book's outline
+        /// Section number from the book's outline (starting at 1)
         section: u16,
     },
-    /// Changes a book's details. Only the given details change
+    /// Update a book's metadata; unspecified fields are left unchanged
     Edit {
         id: i64,
         #[command(flatten)]
         details: DetailFlags,
     },
-    /// Removes a book from the library
+    /// Delete a book from the library
     Delete { id: i64 },
-    /// Writes a book as one file in a Reading, Embedding, PKB, or Cloud Doc
-    /// format. A multi-file format is zipped
+    /// Export a book in a Reading, Embedding, PKB, or Cloud Doc format
+    /// (multi-file formats are written as a .zip archive)
     Export(Export),
-    /// Lists supported embedding tokenizers (and whether each is cached), or
-    /// downloads one with --pull
+    /// List supported embedding tokenizers and cache status, or download one with --pull
     Tokenizers {
-        /// Download and cache a tokenizer preset, HuggingFace `org/model`
-        /// slug, or URL
+        /// Download and cache a tokenizer preset, Hugging Face `org/model`
+        /// slug, or direct URL
         #[arg(long, value_name = "SPEC")]
         pull: Option<String>,
-        /// Print presets as JSON
+        /// Output presets as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Fetches a book's missing pages and images again, and reports what is
-    /// still missing
+    /// Retry downloading a book's missing pages and images, and report any items still missing
     Retry {
         id: i64,
-        /// Stop at the first failure: if a page fails, nothing is stored
+        /// Abort on the first failure: if any page or image fails, store nothing
         #[arg(long)]
         strict: bool,
     },
-    /// Fetches a book's pages again and replaces the book's content in place
-    /// with their current content
+    /// Re-fetch a book's pages from its original source and replace its content in place
     Refetch {
         id: i64,
-        /// Stop at the first failure: if a page fails, the book is left
-        /// unchanged
+        /// Abort on the first failure: if any page or image fails, leave the book unchanged
         #[arg(long)]
         strict: bool,
     },
-    /// Serves the library to an AI assistant as a Model Context Protocol
-    /// server over stdio, until the client closes the connection
+    /// Start a Model Context Protocol (MCP) server over stdio for AI assistants
     Mcp,
-    /// Shares the library with the ReadKnit browser extension on this
-    /// computer. Installs the native messaging host that the browser runs for
-    /// the extension. The extension then stores its books in this library
+    /// Install the native messaging host so the ReadKnit browser extension can
+    /// share this library once sharing is enabled in the extension's Settings
     Share {
-        /// The extension's id, as shown in the extension's Settings and on the
-        /// browser's extensions page
+        /// Browser extension ID (32 lowercase letters a-p, shown in the
+        /// extension's Settings and on the browser's extensions page)
         #[arg(long = "extension", required = true, value_name = "ID")]
         extensions: Vec<String>,
-        /// The browser: chrome, chromium, edge or brave [default: chrome]
+        /// Target browser: chrome, chromium, edge, or brave [default: chrome]
         #[arg(long, value_name = "NAME")]
         browser: Option<String>,
-        /// The folder the browser reads its native messaging hosts from,
-        /// instead of the folder for --browser
+        /// Custom native messaging hosts directory instead of the default for --browser
         #[arg(long, value_name = "FOLDER", conflicts_with = "browser")]
         into: Option<PathBuf>,
     },
-    /// Serves the library to a browser extension over native messaging, until
-    /// the browser closes the connection. This is the command that `share`
-    /// configures the browser to run
+    /// Serve the library to a browser extension over native messaging until
+    /// the connection closes (invoked by the host installed by `share`)
     BrowserHost,
 }
 
 #[derive(Args)]
 struct Fetch {
-    /// The book's pages, in order. With --toc, the single page whose table of
-    /// contents lists them
+    /// Page URLs to fetch in order (or, with --toc, the single page containing
+    /// the table of contents)
     #[arg(required = true, value_name = "URL")]
     urls: Vec<String>,
-    /// Fetch the pages of one of the page's tables of contents, selected by
-    /// its number in `rknit toc`
+    /// Fetch pages from the numbered table of contents listed by `rknit toc`
     #[arg(long, value_name = "INDEX")]
     toc: Option<usize>,
-    /// A page to exclude (may be given several times)
+    /// Exclude a page URL from the book (repeatable)
     #[arg(long, value_name = "URL")]
     exclude: Vec<String>,
-    /// Also fetch the same-site pages that the pages link to, into an
-    /// appendix
+    /// Also fetch linked same-site pages into an appendix
     #[arg(long)]
     follow_links: bool,
     #[command(flatten)]
     details: DetailFlags,
-    /// How many pages and images to download at the same time
+    /// Maximum number of concurrent downloads
     #[arg(long, value_name = "N")]
     jobs: Option<NonZeroUsize>,
-    /// Stop at the first failure: if a page fails, nothing is stored
+    /// Abort on the first failure: if any page or image fails, store nothing
     #[arg(long)]
     strict: bool,
-    /// Print the new book as JSON instead of only its id
+    /// Print the new book's summary as JSON instead of only its ID
     #[arg(long)]
     json: bool,
 }
 
-/// The book details the user specifies. A detail that is not given is
-/// unchanged. For a new book, it comes from the book's first page.
+/// Optional book metadata flags. Omitted fields remain unchanged on `edit`,
+/// or fall back to metadata from the first readable page on `fetch`.
 #[derive(Args)]
 struct DetailFlags {
-    /// The book's title
+    /// Book title
     #[arg(long)]
     title: Option<String>,
-    /// The book's author
+    /// Book author
     #[arg(long)]
     author: Option<String>,
-    /// The book's publisher
+    /// Book publisher
     #[arg(long)]
     publisher: Option<String>,
-    /// What the book is about
+    /// Book description
     #[arg(long)]
     description: Option<String>,
-    /// The book's language code, such as "en" or "nl"
+    /// BCP 47 language code (for example, "en" or "nl")
     #[arg(long, value_name = "CODE")]
     lang: Option<String>,
 }
@@ -290,63 +274,63 @@ struct Export {
     id: i64,
     #[command(flatten)]
     format: ExportFormat,
-    /// The cover of the EPUB: a PNG, JPEG or SVG image
+    /// Cover image file for the EPUB (PNG, JPEG, or SVG)
     #[arg(long, value_name = "IMAGE", conflicts_with_all = NOT_EPUB)]
     cover: Option<String>,
-    /// Custom CSS for the EPUB, applied on top of the reading app's styles
+    /// Custom CSS file for the EPUB, applied on top of ReadKnit's default stylesheet
     #[arg(long, value_name = "FILE", conflicts_with_all = NOT_EPUB)]
     css: Option<String>,
-    /// Tokenizer for --chunks: preset id (`heuristic`, `cl100k_base`,
+    /// Tokenizer for --chunks: preset ID (`heuristic`, `cl100k_base`,
     /// `o200k_base`, `voyage-3`, `bge-small-en-v1.5`, `bge-m3`, ...),
-    /// HuggingFace `org/model` repo, or `.tiktoken` / `tokenizer.json` path
+    /// Hugging Face `org/model` slug, direct URL, or `.tiktoken` / `tokenizer.json` path
     #[arg(long, value_name = "SPEC", conflicts_with_all = NOT_CHUNKS)]
     tokenizer: Option<String>,
     /// Maximum tokens per chunk for --chunks [default: 512]
     #[arg(long, value_name = "N", conflicts_with_all = NOT_CHUNKS)]
     max_tokens: Option<usize>,
-    /// Trailing token overlap per section for --chunks [default: 64]
+    /// Trailing token overlap between consecutive chunks within a section for --chunks [default: 64]
     #[arg(long, value_name = "N", conflicts_with_all = NOT_CHUNKS)]
     overlap_tokens: Option<usize>,
-    /// Do not prepend `Book > Section > Heading` context line in --chunks
+    /// Omit the `Book > Section > Heading` context prefix in --chunks
     #[arg(long, conflicts_with_all = NOT_CHUNKS)]
     no_heading_context: bool,
-    /// Do not include image `alt` descriptions in --chunks plain text
+    /// Omit image `alt` descriptions from --chunks plain text
     #[arg(long, conflicts_with_all = NOT_CHUNKS)]
     no_image_alt: bool,
 }
 
-/// The export format and the output file. Exactly one is given.
+/// Target export format and output path. Exactly one format flag is required.
 #[derive(Args)]
 #[group(required = true, multiple = false)]
 struct ExportFormat {
-    /// Write the book as this EPUB file
+    /// Export as an EPUB file
     #[arg(long, value_name = "FILE")]
     epub: Option<String>,
-    /// Write the book as a .zip of Markdown files
+    /// Export as a .zip archive of Markdown files
     #[arg(long, value_name = "FILE")]
     markdown: Option<String>,
-    /// Write the book as this JSONL file, a line per section
+    /// Export as a JSONL file (one JSON record per section)
     #[arg(long, value_name = "FILE")]
     jsonl: Option<String>,
-    /// Write the book as structure-preserving embedding chunks in this JSONL file
+    /// Export as a JSONL file of structure-preserving embedding chunks
     #[arg(long, value_name = "FILE")]
     chunks: Option<String>,
-    /// Write the book as a .zip of an Obsidian / Foam vault
+    /// Export as a .zip archive of an Obsidian / Foam vault
     #[arg(long, value_name = "FILE")]
     obsidian: Option<String>,
-    /// Write the book as a TextBundle v2 .textpack archive (Bear, Ulysses, Craft)
+    /// Export as a TextBundle v2 .textpack archive (Bear, Ulysses, Craft)
     #[arg(long, value_name = "FILE")]
     textpack: Option<String>,
-    /// Write the book as a .zip of Logseq outliner pages
+    /// Export as a .zip archive of Logseq outliner pages
     #[arg(long, value_name = "FILE")]
     logseq: Option<String>,
-    /// Write the book as Roam Research graph JSON (.roam.json)
+    /// Export as a Roam Research graph JSON file (.roam.json)
     #[arg(long, value_name = "FILE")]
     roam: Option<String>,
-    /// Write the book as a Notion Markdown & CSV .zip archive
+    /// Export as a Notion Markdown & CSV .zip archive
     #[arg(long, value_name = "FILE")]
     notion: Option<String>,
-    /// Write the book as one self-contained HTML file (Google Docs & Confluence)
+    /// Export as a single self-contained HTML file (Google Docs & Confluence)
     #[arg(long, value_name = "FILE")]
     html: Option<String>,
 }
@@ -410,8 +394,7 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
         },
     });
     let Cli { library, command, .. } = cli;
-    // The library file the command uses: the one given by --library, otherwise
-    // the one the user's clients share.
+    // Resolve the library path: explicit `--library` flag, or the shared default.
     let library_path = || match &library {
         Some(path) => Ok(path.clone()),
         None => Library::shared_path(),
@@ -425,16 +408,28 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
                 return Ok(());
             }
             if candidates.is_empty() {
-                eprintln!("{} proposes no table of contents", url);
+                eprintln!("No table of contents found at {}", url);
             }
             for (candidate, index) in candidates.iter().zip(1..) {
+                let page_word = if candidate.url_count == 1 { "page" } else { "pages" };
+                let label = if candidate.label.is_empty() {
+                    match candidate.source {
+                        TocSource::Navigation => "Links on this page",
+                        TocSource::ArticleList => "Article list",
+                        TocSource::Feed => "Feed",
+                        TocSource::SitemapXml => "Sitemap",
+                    }
+                } else {
+                    candidate.label.as_str()
+                };
                 writeln!(
                     out,
-                    "{}. {} ({}, {} pages)",
+                    "{}. {} ({}, {} {})",
                     index,
-                    candidate.label,
+                    label,
                     candidate.source.name(),
-                    candidate.url_count
+                    candidate.url_count,
+                    page_word
                 )?;
                 if pages {
                     write_pages(out, &candidate.urls, 1)?;
@@ -476,7 +471,7 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
                 return Ok(());
             }
             if hits.is_empty() {
-                eprintln!("No section of the library says {}", query);
+                eprintln!("No matching sections found for {:?}", query);
             }
             for hit in hits {
                 writeln!(
@@ -515,7 +510,7 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
         Command::Edit { id, details } => {
             if details.gives_none() {
                 return Err(Error::new(
-                    "Nothing to change: give --title, --author, --publisher, --description or --lang",
+                    "Nothing to change: specify at least one of --title, --author, --publisher, --description, or --lang",
                 ));
             }
             let mut library = open()?;
@@ -545,7 +540,12 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
             };
             let library = library_path()?;
             let manifest = browser::install(&folder, &std::env::current_exe()?, &library, &extensions)?;
-            writeln!(out, "The extension reaches {} through {}", library, manifest.display())?;
+            writeln!(
+                out,
+                "Installed native messaging host at {} for library {}",
+                manifest.display(),
+                library
+            )?;
             Ok(())
         }
         Command::BrowserHost => browser::serve(&library_path()?, &mut std::io::stdin().lock(), out),
@@ -568,8 +568,8 @@ fn tables_of_contents(url: &str, downloader: &dyn Downloader) -> Result<Vec<TocC
     Ok(discover_toc(&page, url, downloader))
 }
 
-/// Runs a read and reports its progress on stderr. When the read ends, it
-/// lists the failures there, whether the read succeeded or not.
+/// Runs a fetch while streaming progress to stderr, then prints a summary of
+/// any failed downloads afterward regardless of whether the fetch succeeded.
 fn followed<T>(strict: bool, read: impl FnOnce(&Arc<dyn ProgressTracker>) -> Result<T>) -> Result<T> {
     let following = Arc::new(Following::new(strict, |progress, failure| match failure {
         Some(failure) => eprintln!("Failed: {}: {}", failure.url, failure.cause),
@@ -616,16 +616,22 @@ fn fetch_book(fetch: Fetch, library: &mut Library, downloader: Arc<dyn Downloade
         Some(index) => {
             let [address] = fetch.urls.as_slice() else {
                 return Err(Error::new(
-                    "--toc takes the table of contents of one page: give one url",
+                    "--toc inspects a single page's table of contents; pass only one URL",
                 ));
             };
             let mut candidates = tables_of_contents(address, downloader.as_ref())?;
+            if candidates.is_empty() {
+                return Err(Error::new(format!("No table of contents found at {}", address)));
+            }
             if index == 0 || index > candidates.len() {
+                let found = if candidates.len() == 1 {
+                    "only 1 was found".to_string()
+                } else {
+                    format!("`rknit toc` lists {} tables of contents", candidates.len())
+                };
                 return Err(Error::new(format!(
-                    "{} has no table of contents {}: `rknit toc` lists the {} it has",
-                    address,
-                    index,
-                    candidates.len()
+                    "{} has no table of contents #{}: {}",
+                    address, index, found
                 )));
             }
             let candidate = candidates.swap_remove(index - 1);
@@ -674,13 +680,13 @@ fn show(library: &Library, id: i64, json: bool, out: &mut dyn Write) -> Result<(
         ("Language", details.lang_code.clone()),
         ("Description", details.description.clone()),
     ];
-    // A book stored before origins were recorded has no source information.
+    // Books stored before origins were recorded have no source metadata.
     if let Ok(origin) = Origin::of(&summary.source) {
         lines.push(("From", origin.address));
         lines.push(("Pages", format!("{} ({})", origin.toc_label, origin.toc)));
-        lines.extend(origin.excluded.into_iter().map(|url| ("Left out", url)));
+        lines.extend(origin.excluded.into_iter().map(|url| ("Excluded", url)));
         if origin.follow_internal_links {
-            lines.push(("Linked pages", "fetched too, into an appendix".to_string()));
+            lines.push(("Linked pages", "included in appendix".to_string()));
         }
     }
     for (name, value) in lines.iter().filter(|(_, value)| !value.is_empty()) {
@@ -750,7 +756,7 @@ fn manage_tokenizers(
     if let Some(spec) = pull {
         let Some(cache) = &cache else {
             return Err(Error::new(format!(
-                "No folder to keep the tokenizer in: the library {} is no file with a folder beside it",
+                "No folder to store the tokenizer in: the library {} is not a file in a folder on disk",
                 library_path
             )));
         };
@@ -840,8 +846,7 @@ fn load_export_tokenizer(
     }
 }
 
-/// Writes a book in the format named by an `export` command, using that
-/// format's plugin from the plugins built into the command line, and prints
+/// Exports a book in the requested format using the built-in plugin and prints
 /// the output path.
 fn export_book(
     export: Export,
@@ -853,11 +858,11 @@ fn export_book(
     let chunks = build_chunk_config(&export);
     let (format, file) = export.format.asked();
 
-    // The command's settings passed to the plugins: the EPUB's CSS and cover,
-    // the chunk sizes, and the tokenizer, which is loaded only for chunks.
+    // Pass CLI settings to the built-in plugins; load a custom tokenizer only for chunks.
     let css = match &export.css {
-        Some(css) => std::fs::read_to_string(css)
-            .map_err(|e| Error::new(format!("Could not read the stylesheet {}: {}", css, e)))?,
+        Some(css) => {
+            std::fs::read_to_string(css).map_err(|e| Error::new(format!("Could not read stylesheet {}: {}", css, e)))?
+        }
         None => String::new(),
     };
     let cover = export.cover.as_deref().map(cover_from_file).transpose()?;
@@ -871,7 +876,8 @@ fn export_book(
         chunks,
         tokenizer: tokenizer.as_ref(),
     });
-    let plugin = plugin_named(&plugins, format).ok_or_else(|| Error::new(format!("No plugin writes {}", format)))?;
+    let plugin =
+        plugin_named(&plugins, format).ok_or_else(|| Error::new(format!("Unsupported export format: {}", format)))?;
 
     let exported = rknit_core::export(&library.document(export.id)?, plugin, &())?;
     let mut output = Disk::at(file);

@@ -1,26 +1,26 @@
-//! The error type: the cause of a failure, worded for the user, and whether
-//! a retry may help.
+//! Error types carrying a user-facing message, retry classification, and
+//! optional HTTP rate-limit metadata.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::Duration;
 
-/// The kind of failure an error is. It determines whether a retry may help.
+/// Classifies an error by whether retrying the operation may succeed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
-    /// A failure that a retry does not change
+    /// Permanent or unclassified failure unlikely to resolve on retry.
     #[default]
     Unspecified,
-    /// The requested content does not exist (404, 410). A retry does not help
+    /// Requested resource does not exist (HTTP 404 or 410).
     ContentNotFound,
-    /// A temporary failure: a timeout, a lost connection, a server error or
-    /// a server asking the client to slow down. A retry may help
+    /// Temporary failure (timeout, dropped connection, HTTP 408/425/429/5xx)
+    /// where retrying may succeed.
     Transient,
 }
 
 impl ErrorCode {
-    /// Returns the error code for an unsuccessful HTTP status.
+    /// Maps an unsuccessful HTTP status code to an [`ErrorCode`].
     pub fn of_http_status(status: u16) -> ErrorCode {
         match status {
             404 | 410 => ErrorCode::ContentNotFound,
@@ -30,26 +30,25 @@ impl ErrorCode {
     }
 }
 
-/// A failure of a read, a render or the library.
+/// Error returned by source, renderer, and library operations.
 #[derive(Debug, Clone)]
 pub struct Error {
-    /// What failed and why, in the words shown to the user
+    /// User-facing explanation of what failed and why.
     pub cause: String,
     pub code: ErrorCode,
-    /// Whether a server refused to serve an automated client: 403 or 429
+    /// Whether the server refused the request (HTTP 403 or 429).
     pub refused: bool,
-    /// How long the server asked the client to wait before the next request
-    /// (`Retry-After`), if it specified a delay
+    /// Delay requested by the server's `Retry-After` header, if present.
     pub retry_after: Option<Duration>,
 }
 
 impl Error {
-    /// Creates an error that a retry does not change.
+    /// Creates an error with [`ErrorCode::Unspecified`].
     pub fn new(cause: impl Into<String>) -> Error {
         Error::with_details(cause.into(), ErrorCode::Unspecified)
     }
 
-    /// Creates an error of the kind `code`.
+    /// Creates an error with the given message and [`ErrorCode`].
     pub fn with_details(cause: String, code: ErrorCode) -> Error {
         Error {
             cause,
@@ -59,8 +58,7 @@ impl Error {
         }
     }
 
-    /// Creates an error from a server response with an unsuccessful HTTP
-    /// `status`, and the `Retry-After` value it came with.
+    /// Creates an error from a non-success HTTP status and optional `Retry-After` delay.
     pub fn of_http_status(cause: String, status: u16, retry_after: Option<Duration>) -> Error {
         Error {
             cause,
@@ -70,12 +68,12 @@ impl Error {
         }
     }
 
-    /// Creates the error that a read fails with when its tracker cancels it.
+    /// Creates the cancellation error returned when a fetch is stopped by its tracker.
     pub fn cancelled() -> Error {
         Error::new("The fetch was cancelled")
     }
 
-    /// Returns whether a retry may succeed.
+    /// Returns `true` if retrying the failed operation may succeed.
     pub fn is_transient(&self) -> bool {
         self.code == ErrorCode::Transient
     }

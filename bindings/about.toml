@@ -1,7 +1,7 @@
-# cargo-about reads this file to generate THIRD-PARTY-LICENSES.md
-# (scripts/third_party.sh). It lists the licenses accepted for the engine's
-# dependencies. The script fails on a crate under any other license. Read a
-# license before adding it here.
+# Configuration for cargo-about, used by bindings/third_party.sh when
+# packaging compiled binding binaries (rknit-wasm and rknit-ffi). Lists the
+# licenses allowed for bundled dependencies; the script fails if any crate uses
+# an unlisted license. Always review a license before adding it here.
 accepted = [
     "MIT",
     "MIT-0",

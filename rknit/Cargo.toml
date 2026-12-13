@@ -1,6 +1,6 @@
 [package]
 name = "rknit"
-description = "The `rknit` command-line program for ReadKnit, which also runs as a Model Context Protocol server for assistants (`rknit mcp`) and as a native messaging host for a browser extension (`rknit browser-host`)"
+description = "ReadKnit CLI, MCP server for AI assistants, and native messaging host for browser extensions"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

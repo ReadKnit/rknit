@@ -1,6 +1,6 @@
 [package]
 name = "rknit-ffi"
-description = "ReadKnit for Swift (and any language UniFFI generates bindings for)"
+description = "UniFFI bindings for ReadKnit (Swift and other UniFFI targets)"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

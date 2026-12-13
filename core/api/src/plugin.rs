@@ -1,17 +1,14 @@
-//! A plugin: a renderer written outside ReadKnit's code, which a client
-//! loads in its own runtime. The contract has two parts:
+//! Renderer plugin contract. Every export format in ReadKnit implements this
+//! contract—built-in formats in Rust as well as third-party plugins loaded by
+//! a client runtime.
 //!
-//! - `PluginMetadata`: the information about the plugin that the user sees,
-//!   and the dependencies that the user approves for it
-//!   (`ApprovedDependency`);
-//! - `RendererPlugin`: renders a document to an output, with the
-//!   capabilities that the user approved (`CapabilitiesProvider`).
+//! The contract has two parts:
+//! - `PluginMetadata`: user-facing plugin metadata and any external asset
+//!   dependencies requiring user approval (`ApprovedDependency`).
+//! - `RendererPlugin`: renders a `Document` to a `RendererPluginOutput` using
+//!   approved capabilities (`CapabilitiesProvider`).
 //!
-//! Every renderer is a plugin. ReadKnit's built-in formats are plugins
-//! written in Rust, which the Rust clients register, in the same way that a
-//! browser client registers its scripts.
-//!
-//! A plugin receives its dependencies as data, never as code.
+//! Plugins receive their dependencies strictly as data, never as executable code.
 
 use crate::contract::{Error, Output, Rendering, Result, ZipArchive};
 use crate::ir::Document;
@@ -19,12 +16,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use url::Url;
 
-/// The destination a plugin writes to: an `Output` that can also zip files
-/// into a single file.
+/// Output sink passed to a plugin: an `Output` that can also bundle entries
+/// into a single zip archive.
 pub trait RendererPluginOutput: Output {
-    /// Zips `files` in order and writes the archive as the file at `path`.
-    /// Each entry of `files` is a file's path in the archive and its
-    /// content.
+    /// Zips `files` in order (`(archive_path, bytes)`) and writes the archive to `path`.
     fn zip(&mut self, path: &str, files: &[(&str, &[u8])]) -> Result<()>;
 }
 
@@ -38,14 +33,13 @@ impl<O: Output + ?Sized> RendererPluginOutput for O {
     }
 }
 
-/// A plugin that writes a document in a format: an exporter.
+/// Renderer plugin that exports a `Document` in a specific format.
 pub trait RendererPlugin {
-    /// Returns the information about the plugin that the user sees, and the
-    /// plugin's dependencies.
+    /// Returns user-facing metadata and declared dependencies for this plugin.
     fn metadata(&self) -> PluginMetadata;
 
-    /// Writes `document` to `output`, as one file or several depending on
-    /// the format, and returns where it stored them.
+    /// Renders `document` into `output` as one or more files and returns the
+    /// resulting output paths.
     fn render(
         &self,
         document: &Document,
@@ -54,31 +48,31 @@ pub trait RendererPlugin {
     ) -> Result<Rendering>;
 }
 
-/// The type of an asset that a plugin downloads.
+/// Kind of external asset a plugin may request to download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetType {
-    /// Binary data: a picture, a font, a sound
+    /// Binary media such as an image, font, or audio file.
     Media,
-    /// A JSON file, such as a tokenizer's
+    /// JSON data such as a tokenizer vocabulary.
     Json,
-    /// Plain text
+    /// Plain text data.
     Text,
 }
 
-/// The source of an asset that a plugin downloads.
+/// Where an approved asset is downloaded from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetSource {
-    /// This URL
+    /// A fixed HTTPS URL.
     Url(String),
-    /// A URL that the user enters. This text describes what the URL is for
+    /// A URL entered by the user; the string explains what URL is expected.
     UserSelectedUrl(String),
-    /// One of the URLs that the page at this URL lists, chosen by the user
+    /// A URL chosen by the user from a list published at the given HTTPS URL.
     OptionsFromWebsite(String),
 }
 
-/// An asset that a plugin downloads: its type and its source.
+/// External asset declared by a plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetDownload {
@@ -86,15 +80,15 @@ pub struct AssetDownload {
     pub source: AssetSource,
 }
 
-/// A dependency that a plugin may use once the user approves it.
+/// Dependency that requires user approval before the plugin can access it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginDependency {
-    /// A file that the plugin downloads
+    /// External file downloaded on the plugin's behalf.
     AssetDownload(AssetDownload),
 }
 
-/// A dependency of the plugin, with the id the plugin requests it by.
+/// Named plugin dependency paired with the approval ID used to look it up at render time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovedDependency {
@@ -102,57 +96,51 @@ pub struct ApprovedDependency {
     pub dependency: PluginDependency,
 }
 
-/// Gives a plugin access to the dependencies that the user approved. A
-/// client implements it and passes it to the plugin.
+/// Provides a plugin with access to user-approved dependencies.
 pub trait CapabilitiesProvider {
-    /// Returns the downloader of the asset approved as `approval_id`.
+    /// Returns the downloader for the dependency approved under `approval_id`.
     fn downloader(&self, approval_id: &str) -> Result<&dyn AssetDownloader>;
 }
 
-/// A provider with nothing approved, passed to a plugin that has no
-/// dependencies.
+/// Empty capability provider for plugins with no approved dependencies.
 impl CapabilitiesProvider for () {
     fn downloader(&self, approval_id: &str) -> Result<&dyn AssetDownloader> {
         Err(Error::new(format!("{:?} wasn't approved", approval_id)))
     }
 }
 
-/// Downloads an asset that the user approved, for the plugin that requested
-/// it.
+/// Downloads or retrieves cached bytes for a single user-approved asset.
 pub trait AssetDownloader {
-    /// Returns the asset's bytes, in the form its type defines. They are
-    /// downloaded, or reused from an earlier download.
+    /// Returns the asset's bytes (downloaded on demand or served from cache).
     fn download(&self) -> Result<Vec<u8>>;
 }
 
-/// A plugin's description of itself: the information that the user sees,
-/// and the dependencies it asks the user to approve. The record is the same
-/// in every language a plugin is written in. `check` validates that a client
-/// can display it.
+/// Self-describing plugin metadata shared across all client runtimes.
+/// Call [`PluginMetadata::check`] to validate that a client can display the
+/// plugin and safely request its dependencies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginMetadata {
-    /// The format's id, unique among all formats: lowercase letters, digits
-    /// and `-`, starting with a letter ("asciidoc")
+    /// Unique format ID: lowercase ASCII letters, digits, and `-`, starting
+    /// with a letter (for example, `"asciidoc"`).
     pub id: String,
-    /// The format's display name, kept brief ("AsciiDoc")
+    /// Short display name for the format (for example, `"AsciiDoc"`).
     pub name: String,
-    /// A description of the format, in a sentence or two
+    /// Brief one- or two-sentence description of the format.
     pub description: String,
-    /// An image shown beside the name: an SVG or a PNG, as a base64 `data:`
-    /// URI
+    /// Optional icon shown beside the name: a base64 SVG or PNG `data:` URI.
     #[serde(default)]
     pub icon: Option<String>,
-    /// The plugin's version, as its author numbers it ("1.0.0")
+    /// Plugin version string (for example, `"1.0.0"`).
     pub version: String,
-    /// The plugin's dependencies, for the user to approve
+    /// External dependencies requiring user approval.
     #[serde(default)]
     pub approved_deps: Vec<ApprovedDependency>,
 }
 
 impl PluginMetadata {
-    /// Checks that a client can display the metadata and request its
-    /// dependencies. Returns an error that states the reason if it cannot.
+    /// Validates that a client can display this metadata and request its
+    /// dependencies, returning a descriptive error otherwise.
     pub fn check(&self) -> Result<()> {
         let refuse = |why: String| Err(Error::new(format!("The plugin's metadata {}", why)));
         if !is_id(&self.id) {
@@ -364,14 +352,14 @@ mod tests {
             [true, true, true, true, false, false, false, false]
         );
         let unknown = serde_json::from_value::<PluginMetadata>(serde_json::json!({
-            "id": "outline", "name": "Outline", "description": "d", "version": "1", "colour": "red"
+            "id": "outline", "name": "Outline", "description": "d", "version": "1", "color": "red"
         }));
-        assert!(unknown.unwrap_err().to_string().starts_with("unknown field `colour`"));
+        assert!(unknown.unwrap_err().to_string().starts_with("unknown field `color`"));
         let mut nested = serde_json::to_value(metadata()).unwrap();
-        nested["approved_deps"][0]["colour"] = "red".into();
+        nested["approved_deps"][0]["color"] = "red".into();
         assert!(serde_json::from_value::<PluginMetadata>(nested)
             .unwrap_err()
             .to_string()
-            .starts_with("unknown field `colour`"));
+            .starts_with("unknown field `color`"));
     }
 }

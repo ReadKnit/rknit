@@ -1,11 +1,10 @@
-//! The wire format between the extension and the host. A browser carries
-//! JSON messages, at most 1 MB each from a host. A request or a response is
-//! a payload of any size, so it is sent as frames. Each frame is a message
-//! `{id, data, more}`: `data` is the next bytes of the payload in base64,
-//! and `more` is false in the last frame. A payload is a JSON head followed
-//! by the bytes that JSON carries poorly, the images of a document. Its
-//! layout is the head's length, the head, then each image's length and
-//! bytes. Every length is four bytes, big-endian.
+//! Native messaging wire format between the browser extension and the host.
+//! Browsers exchange length-prefixed JSON messages capped at 1 MB from a host,
+//! so arbitrary-size payloads are split into `{id, data, more}` frames where
+//! `data` is base64-encoded and `more` is `false` on the final frame. Each
+//! payload consists of a JSON header followed by binary image attachments
+//! (omitted from the JSON), with every part prefixed by its 4-byte big-endian
+//! length.
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -14,9 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{ErrorKind, Read, Write};
 
-/// The number of payload bytes a frame carries. Encoded in base64 and
-/// wrapped in its message, a frame stays under the megabyte a browser
-/// accepts from a host.
+/// Payload bytes per frame. After base64 encoding and JSON wrapping, each
+/// frame stays well under the browser's 1 MB host-to-extension message limit.
 pub const FRAME_BYTES: usize = 512 * 1024;
 
 /// One native messaging message: a part of the payload that `id` identifies.
@@ -35,15 +33,11 @@ impl Frame {
 }
 
 fn not_the_protocol(problem: &dyn std::fmt::Display) -> Error {
-    Error::new(format!(
-        "The browser sent what is no message of ReadKnit's: {}",
-        problem
-    ))
+    Error::new(format!("The browser sent an invalid ReadKnit message: {}", problem))
 }
 
-/// Reads the next message from `input`, in the form a browser writes it: its
-/// length as four bytes in native byte order, then its JSON. Returns `None`
-/// once the browser has closed the connection.
+/// Reads the next native-messaging frame (4-byte native-endian length followed
+/// by JSON) from `input`. Returns `None` once the browser closes the pipe.
 pub fn read_frame(input: &mut dyn Read) -> Result<Option<Frame>> {
     let mut length = [0; 4];
     match input.read_exact(&mut length) {
@@ -96,7 +90,7 @@ impl Payload {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Payload> {
-        let cut_short = || not_the_protocol(&"a payload that ends before its parts do");
+        let cut_short = || not_the_protocol(&"truncated payload");
         let (head, mut rest) = part_of(bytes).ok_or_else(cut_short)?;
         let head = serde_json::from_slice(head).map_err(|problem| not_the_protocol(&problem))?;
         let mut images = vec![];

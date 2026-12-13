@@ -1,7 +1,6 @@
-//! ReadKnit as a Model Context Protocol server over stdio. An assistant uses
-//! it to find the pages of a site, fetch them into a book, read the book and
-//! export it. It is a client of the core like any other: see `CONTEXT.md`,
-//! under *What a client does*. `rknit mcp` runs it.
+//! Model Context Protocol (MCP) server over stdio (`rknit mcp`). Lets an AI
+//! assistant discover tables of contents, fetch web pages into the local
+//! library, search and read sections, and export books.
 
 mod server;
 #[cfg(test)]
@@ -13,21 +12,20 @@ use rmcp::transport::stdio;
 use rmcp::ServiceExt;
 use std::sync::Arc;
 
-/// Serves the library at `library` over standard input and output until
-/// the client closes the connection. The tools download through
-/// `downloader`. Standard output carries only the protocol. The server's
-/// own messages go to standard error.
+/// Serves `library` over stdio until the client closes the connection, routing
+/// network requests through `downloader`. Stdout is reserved for MCP protocol
+/// messages; server diagnostics go to stderr.
 pub fn serve(library: String, downloader: Arc<dyn Downloader>) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|problem| problem.to_string())?;
     runtime.block_on(async {
-        eprintln!("rknit mcp: serving the library at {}", library);
+        eprintln!("rknit mcp: serving library {}", library);
         let serving = server::ReadKnit::new(library, downloader)
             .serve(stdio())
             .await
-            .map_err(|problem| format!("the client did not start the protocol: {}", problem))?;
+            .map_err(|problem| format!("Failed to initialize MCP session: {}", problem))?;
         serving
             .waiting()
             .await

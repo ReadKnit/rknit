@@ -1,7 +1,6 @@
-//! The library's full-text index. It contains every section's title and
-//! text, and is kept in sync with the sections. A search finds the sections
-//! that contain the query. It matches any part of a word ("torch" finds
-//! "PyTorch") and ignores case and accents.
+//! SQLite FTS5 trigram full-text index covering section titles and plain
+//! text. Matches case- and accent-insensitively on any substring (for example,
+//! `"torch"` matches `"PyTorch"`).
 
 use crate::Stored;
 use rknit_api::contract::{plain_text, Result};
@@ -22,19 +21,19 @@ CREATE TRIGGER IF NOT EXISTS section_text_removed AFTER DELETE ON sections BEGIN
 END;
 "#;
 
-/// A section of the library that matches a search.
+/// A section matching a library search query.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchHit {
     pub document_id: i64,
     pub document_title: String,
     pub display_order: u16,
     pub title: String,
-    /// The section's text around its first match, in parts; the start of
-    /// the text when only the title matches
+    /// Text snippet around the first body match (or the opening text when only
+    /// the title matched), split into matched and unmatched segments.
     pub excerpt: Vec<ExcerptPart>,
 }
 
-/// A part of an excerpt: matched text (`matched`), or the text around it.
+/// Segment of a [`SearchHit::excerpt`], flagged as matched or surrounding text.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExcerptPart {
     pub text: String,

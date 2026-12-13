@@ -1,6 +1,6 @@
 [package]
 name = "rknit-core"
-description = "ReadKnit's core: the library that stores documents as IR, and the coordinator that runs reads and renders"
+description = "Core SQLite library and export coordinator for ReadKnit"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

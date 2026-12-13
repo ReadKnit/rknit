@@ -1,6 +1,6 @@
-//! Writes a document as a folder of Markdown files: `README.md` with the table of contents, one
-//! file per section in reading order with links to the previous and next sections, and the images
-//! at the paths the document stores them under.
+//! Exports a document as a folder of Markdown files: `README.md` with the
+//! table of contents, one file per section in reading order with previous/next
+//! navigation links, and local images at their asset paths.
 
 mod content;
 
@@ -137,7 +137,7 @@ impl RendererPlugin for MarkdownFolder {
             id: "markdown".to_string(),
             name: "GitHub Markdown".to_string(),
             description:
-                "Linked GFM files per chapter with README.md and local images. ReadKnit is not affiliated with GitHub"
+                "Linked GitHub-flavored Markdown files per section with a README.md index and local images. ReadKnit is not affiliated with GitHub."
                     .to_string(),
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_string(),

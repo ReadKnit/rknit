@@ -1,17 +1,15 @@
-//! The interfaces that ReadKnit's components are written against. This crate
-//! contains the interfaces only, not the code that does the work.
+//! Core interfaces shared across ReadKnit components. This crate defines
+//! types and traits only; implementations live in downstream crates.
 //!
-//! - `ir`: the content IR, which is plain storable data. A source reads its
-//!   input into the IR, the library stores it, and a renderer writes it out.
-//! - `contract`: the interfaces the core uses to reach its components,
-//!   defined over the IR. A `Source` reads an input into a `Document`, and a
-//!   renderer writes a document to an `Output`. It also contains the document
-//!   helpers that sources and renderers share.
-//! - `plugin`: the plugin contract, which every renderer implements: its
-//!   metadata and `RendererPlugin`.
+//! - `ir`: content intermediate representation—plain, serializable data
+//!   produced by sources, stored by the library, and consumed by renderers.
+//! - `contract`: traits and shared helpers (`Source`, `Output`, progress
+//!   reporting, error types, link localization, and zip archiving).
+//! - `plugin`: the renderer plugin contract (`PluginMetadata` and
+//!   `RendererPlugin`).
 //!
-//! A source and a plugin depend only on this crate. The core does not name
-//! any source or plugin.
+//! Sources and plugins depend only on this crate. The core crate names no
+//! plugin and interacts with sources through the `Source` trait.
 
 pub mod contract;
 pub mod ir;

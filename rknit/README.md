@@ -1,8 +1,8 @@
 # rknit
 
-`rknit` is ReadKnit for the command line, for assistants, and for a browser extension. Each command calls the core directly. Pages download over plain HTTP, without a session. `rknit mcp` serves the library as a Model Context Protocol server. `rknit browser-host` serves it to the ReadKnit extension of a browser, once `rknit share` has installed it.
+`rknit` is ReadKnit's command-line tool, Model Context Protocol (MCP) server, and Chrome native messaging host. CLI commands and MCP tools fetch pages over direct HTTP without browser cookies.
 
-To install it:
+## Install
 
 ```bash
 cargo install rknit
@@ -12,25 +12,23 @@ cargo install rknit
 
 | Command | Description |
 |---|---|
-| `toc <url>` | Lists the tables of contents found for a page, numbered from 1 |
-| `fetch <url>...` | Fetches pages into a new book and prints its id; `--toc N <url>` fetches the pages of table of contents N |
-| `list` | Lists the books in the library |
-| `show <id>` | Shows a book: its details, its origin, what it is missing, and its outline |
-| `search <word>...` | Finds the sections of every book that contain every word, with the surrounding text |
-| `read <id> <section>` | Prints one section as Markdown |
-| `edit <id>` | Changes a book's details |
-| `delete <id>` | Removes a book |
-| `export <id>` | Writes a book as one file: `--epub FILE`, `--markdown FILE`, `--jsonl FILE`, `--chunks FILE`, `--obsidian FILE`, `--textpack FILE`, `--logseq FILE`, `--roam FILE`, `--notion FILE`, or `--html FILE`. A format with many files (Markdown, Obsidian, Logseq) is written as a `.zip` of a folder named after the book |
-| `tokenizers` | Lists supported embedding tokenizers (`--pull SPEC` downloads and caches one) |
-| `retry <id>` | Refetches the parts that a book is missing |
-| `refetch <id>` | Refetches a book's pages in their current state and replaces the book's content |
-| `mcp` | Serves the library to an assistant, as an MCP server over stdio |
-| `share --extension ID` | Shares the library with the ReadKnit extension of a browser on this computer. The extension's Settings show the command with its id. The command installs the native messaging host for Chrome, for the browser named by `--browser` (`chromium`, `edge`, `brave`), or into the folder named by `--into`. The shared library is the one the command is given, as for any command. Available on macOS and Linux |
-| `browser-host` | Serves the library to the extension over native messaging. This is the command that `share` sets the browser up to run |
+| `toc <url>` | Lists discovered tables of contents for a page, numbered from 1 |
+| `fetch <url>...` | Fetches pages into a new book and prints its ID (`--toc N <url>` fetches candidate `N`) |
+| `list` | Lists all books in the library |
+| `show <id>` | Displays a book's metadata, source origin, missing items, and section outline |
+| `search <word>...` | Searches all books for sections matching every query word and prints excerpts |
+| `read <id> <section>` | Prints a single section as Markdown |
+| `edit <id>` | Updates a book's metadata (title, author, publisher, description, language) |
+| `delete <id>` | Deletes a book from the library |
+| `export <id>` | Exports a book using one format flag: `--epub`, `--markdown`, `--jsonl`, `--chunks`, `--obsidian`, `--textpack`, `--logseq`, `--roam`, `--notion`, or `--html` (multi-file formats are written as a `.zip` archive) |
+| `tokenizers` | Lists supported embedding tokenizers (`--pull SPEC` downloads and caches one locally) |
+| `retry <id>` | Retries missing pages and images for a book |
+| `refetch <id>` | Re-fetches a book from its recorded source and replaces its content |
+| `mcp` | Runs the MCP server over stdio for AI assistants |
+| `share --extension ID` | Installs the native messaging host for Chrome, `--browser` (`chromium`, `edge`, `brave`), or `--into DIR` so the Chrome extension can share your local library (macOS and Linux) |
+| `browser-host` | Native messaging host launched by the browser after `rknit share` |
 
-`rknit help <command>` lists a command's options.
-
-The following commands fetch a book from a table of contents and export it by the id that `fetch` prints (1 in this example):
+Run `rknit help <command>` for full options.
 
 ```bash
 rknit toc https://doc.rust-lang.org/book/toc.html
@@ -38,19 +36,19 @@ rknit fetch --toc 1 https://doc.rust-lang.org/book/toc.html
 rknit export 1 --epub rust-book.epub
 ```
 
-Results go to stdout (`--json` prints the engine's types as JSON). A fetch reports its progress on stderr. It continues past failures unless `--strict` is given.
+Command output is printed to `stdout` (pass `--json` for structured JSON), and fetch progress is printed to `stderr`. Fetches continue past individual page errors unless `--strict` is set.
 
-## The library
+## Library Path
 
-The library is the file given by `--library FILE`, otherwise the file named by `READKNIT_LIBRARY`, otherwise the Mac app's (`~/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`). By default, the command line and the app therefore work on the same books.
+`rknit` uses `--library FILE` if provided, then the `READKNIT_LIBRARY` environment variable, and otherwise defaults to the Mac app's library so the CLI and Mac app share the same books.
 
-## For assistants
+## MCP Server (`rknit mcp`)
 
-`rknit mcp` is a Model Context Protocol server over stdio (`src/mcp`). An assistant can find the pages of a site, fetch them into a book, read the book, search the library and export it.
+`rknit mcp` runs a Model Context Protocol server over stdio, allowing AI assistants to discover tables of contents, fetch books, search and read sections, and export books.
 
-Its tools: `discover_toc`, `fetch`, `list_documents`, `get_document`, `read_section`, `search`, `update_details`, `delete_document`, `list_tokenizers`, `export` (`epub`, `markdown`, `jsonl`, `chunks`, `obsidian`, `textpack`, `logseq`, `roam`, `notion`, `html`; each format is one file, and a format with many files is zipped), `retry_missing`, `refetch`. Responses are the engine's types as JSON; `read_section` responds with Markdown. A fetch continues past failures and returns them. It reports its progress to a client that requests it.
+**Tools:** `discover_toc`, `fetch`, `list_documents`, `get_document`, `read_section`, `search`, `update_details`, `delete_document`, `list_tokenizers`, `export`, `retry_missing`, and `refetch`.
 
-Configure the MCP client to run `rknit mcp`. `--library <path>` specifies the library file:
+Example MCP client configuration:
 
 ```json
 {
@@ -63,16 +61,8 @@ Configure the MCP client to run `rknit mcp`. `--library <path>` specifies the li
 }
 ```
 
-Pages download over plain HTTP, without a session. Books that the Chrome extension fetched with the user's sign-ins are in the library once the extension shares it. The extension's Settings show the `rknit share` command to run, and the shared file.
+`rknit mcp` fetches pages over direct HTTP without cookies. To give an assistant access to books fetched behind browser logins, connect the Chrome extension to your local library from Settings → MCP (`rknit share`).
 
-## For a browser's extension
+## License
 
-`rknit browser-host` is a native messaging host (`src/browser`). The browser runs it for the extension, which then stores its books in this computer's library file. `rknit share --extension ID` installs it. The protocol is described in [CONTEXT.md](https://github.com/ReadKnit/rknit/blob/main/CONTEXT.md), under *The browser's host*.
-
-## Tests
-
-`cargo test -p rknit` tests:
-
-- the commands and the MCP tools, against the handbook in the fixtures;
-- the MCP protocol, over an in-memory pipe to the server and against the built `rknit mcp`;
-- the built `rknit browser-host`, run the way `share` installs it and driven with the messages the extension sends.
+Released under the [MIT License](LICENSE).

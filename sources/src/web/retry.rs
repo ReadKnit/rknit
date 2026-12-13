@@ -1,6 +1,5 @@
-//! Retries downloads that failed with a transient error, following the
-//! site's requests: it waits the delay the site specifies, and stops once
-//! the site keeps refusing.
+//! Retry and rate-limit policy for transient download failures, honoring
+//! `Retry-After` delays and stopping requests after repeated site refusals.
 
 use super::{Courtesy, Downloader};
 use rknit_api::contract::{Error, Result};
@@ -9,15 +8,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use url::Url;
 
-/// How a download that fails with a transient error is retried. It is
-/// attempted up to `attempts` times in total, waiting `first_wait` before
-/// the first retry and twice as long before each following one. When a
-/// server specifies how long to wait (`Retry-After`), every download from
-/// its site waits that long. The download is not retried when the server
-/// asks for more than `longest_wait`. When a site refuses `refusals`
-/// downloads in a row (403, or still 429 after the retries), the read
-/// sends it no more requests: the remaining downloads from that site fail
-/// immediately, and a later read can try them.
+/// Retry configuration for transient download failures.
+///
+/// Each download is attempted up to `attempts` times using exponential backoff
+/// starting at `first_wait` and doubling on each retry. When a server responds
+/// with `Retry-After`, all downloads to that site pause for the requested
+/// duration unless it exceeds `longest_wait` (in which case the download fails
+/// immediately without retrying). After `refusals` consecutive refused
+/// downloads (HTTP 403, or HTTP 429 still failing after retries), `Retrying`
+/// stops sending further download requests to that site—remaining downloads
+/// fail immediately with `ErrorCode::Unspecified` (skipped requested pages are
+/// recorded in `document.missing`, while skipped images and linked pages
+/// require a refetch; post-fetch reservation checks run outside `Retrying`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Retries {
     pub attempts: u32,
@@ -53,24 +55,24 @@ fn pause(wait: Duration) {
     let _ = js_sys::Atomics::wait_with_timeout(&cell, 0, 0, wait.as_millis() as f64);
 }
 
-/// The state a read tracks for a site it downloads from.
+/// Per-origin retry and refusal state tracked during a fetch.
 #[derive(Default)]
 struct Site {
-    /// How many downloads in a row the site refused.
+    /// Consecutive download refusals from this origin.
     refused: u32,
-    /// When the site may be requested again, where a clock is available.
+    /// Earliest time this origin may be requested again (on platforms with `Instant`).
     #[cfg(not(target_arch = "wasm32"))]
     asked_again_at: Option<std::time::Instant>,
 }
 
-/// Returns the site of `url`, in the form its downloader is notified with: its origin.
+/// Extracts the origin string of `url` for per-site tracking and `hold` calls.
 fn site_of(url: &str) -> String {
     Url::parse(url)
         .map(|url| url.origin().ascii_serialization())
         .unwrap_or_default()
 }
 
-/// A downloader that retries transient failures, for one read.
+/// Downloader wrapper that retries transient failures for a single fetch.
 pub(crate) struct Retrying {
     pub(crate) inner: Arc<dyn Downloader>,
     pub(crate) retries: Retries,
@@ -91,9 +93,8 @@ impl Retrying {
         of(sites.entry(site.to_string()).or_default())
     }
 
-    /// Waits until `site` may be requested again, when another download from
-    /// it was told to wait. In a browser the read makes one request at a
-    /// time, and has already waited.
+    /// Sleeps until `site`'s active backoff window expires. On WebAssembly,
+    /// requests run sequentially so any backoff has already elapsed.
     fn wait_for(&self, _site: &str) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(at) = self.site(_site, |site| site.asked_again_at) {
@@ -101,8 +102,8 @@ impl Retrying {
         }
     }
 
-    /// Pauses requests to `site` for `wait`: every download from it waits,
-    /// and the downloader delays the downloads it started ahead.
+    /// Pauses requests to `site` for `wait`, blocking worker threads and
+    /// notifying the underlying downloader to delay queued prefetches.
     fn hold(&self, _site: &str, wait: Duration) {
         #[cfg(not(target_arch = "wasm32"))]
         self.site(_site, |site| {
@@ -111,17 +112,16 @@ impl Retrying {
         self.inner.hold(_site, Some(wait));
     }
 
-    /// Runs `call`, a request to the site of `url`, and retries it according
-    /// to `retries`. `downloads` states whether a response counts as a
-    /// download. A call that only checks what a URL is (`is_html_url`, which
-    /// a downloader that sends no request also answers) does not end a run
-    /// of consecutive refusals.
+    /// Executes `call` against `url`'s origin with backoff and retry handling.
+    /// When `downloads` is `false` (for example, `is_html_url` checks that may
+    /// not hit the network), a successful check does not reset the consecutive
+    /// refusal streak.
     fn attempt<T>(&self, url: &str, downloads: bool, call: impl Fn() -> Result<T>) -> Result<T> {
         let heeds = self.inner.courtesy().refusals;
         let site = site_of(url);
         if heeds && self.site(&site, |site| site.refused) >= self.retries.refusals {
             return Err(Error::new(format!(
-                "{} refused {} downloads in a row, and is asked for no more in this fetch: {} was not asked for",
+                "{} refused {} downloads in a row, so no more downloads will be requested from it in this fetch: {} was skipped",
                 site, self.retries.refusals, url
             )));
         }
@@ -283,7 +283,7 @@ mod tests {
         let began = std::time::Instant::now();
         assert_eq!(downloader.download_url_content_as_string(PAGE).unwrap(), "page");
         assert!(began.elapsed() >= Duration::from_millis(10));
-        // The downloader is notified, so it can delay the downloads it started ahead.
+        // The downloader is notified, so it can delay queued downloads that have not started yet.
         assert_eq!(
             *flaky.held.lock().unwrap(),
             vec![("https://site.com".to_string(), Some(Duration::from_millis(10)))]
@@ -315,7 +315,7 @@ mod tests {
         let left = downloader.download_url_content_as_string(PAGE).unwrap_err();
         assert_eq!(
             left.cause,
-            "https://site.com refused 5 downloads in a row, and is asked for no more in this fetch: https://site.com/a was not asked for"
+            "https://site.com refused 5 downloads in a row, so no more downloads will be requested from it in this fetch: https://site.com/a was skipped"
         );
         assert_eq!(flaky.asked.load(Ordering::SeqCst), 5);
         assert!(

@@ -1,12 +1,12 @@
-//! Runs downloads concurrently on a thread pool. Without threads
-//! (WebAssembly in a browser), it runs them one at a time as they are submitted.
+//! Runs download tasks concurrently on a thread pool, or synchronously on
+//! single-threaded targets (WebAssembly).
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Jobs(threadpool::ThreadPool);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Jobs {
-    /// Creates a pool that runs `count` jobs at the same time, at least one.
+    /// Creates a thread pool with `count` worker threads (minimum 1).
     pub(crate) fn new(count: usize) -> Jobs {
         Jobs(threadpool::ThreadPool::new(count.max(1)))
     }

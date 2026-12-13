@@ -184,16 +184,16 @@ fn text_without_title_heading(content: &kuchikikiki::NodeRef, chapter: &Section)
     }
 }
 
-/// A link from one chapter to a section of another, as the site wrote it.
+/// A cross-chapter fragment link from the source site.
 struct SectionLink {
     from: u16,
     to: u16,
-    /// The text of the element that the link's fragment names, ignoring whitespace.
+    /// Whitespace-stripped text of the target element identified by the fragment.
     section_text: String,
 }
 
-/// Returns every link between two chapters of the book that names a section, read from the
-/// chapters' content and from the pages as the site served them.
+/// Collects every cross-chapter fragment link in `book`, resolving target text
+/// from the original fixture HTML pages.
 fn section_links(site: Site, book: &Document) -> Vec<SectionLink> {
     let chapters = in_order(book);
     let mut links = vec![];
@@ -241,8 +241,8 @@ fn markdown_options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH
 }
 
-/// Returns the text that a Markdown reader displays, excluding images (their alt text is not part
-/// of the page's text either).
+/// Extracts visible text from Markdown, ignoring image `alt` text (matching
+/// plain page text extraction).
 fn markdown_text(markdown: &str) -> String {
     let mut text = String::new();
     let mut images = 0;
@@ -335,9 +335,8 @@ fn fetched_book_follows_the_sitemap_and_its_links() {
 
 #[test]
 fn cleanup_keeps_the_readable_text_in_its_order() {
-    // The cleaned chapter must have exactly the text of the readable part of the page before
-    // cleanup, in the same order. The exceptions are the heading that repeats its title and the
-    // content around the page's main content.
+    // Cleaned chapter text must match the original extracted article text in
+    // order, excluding the stripped duplicate title heading and surrounding chrome.
     for site in SITES {
         for chapter in sections_in_order(site.book()) {
             if chapter.attribution.source.is_empty() {
@@ -433,8 +432,8 @@ fn code_blocks(html: &str) -> Vec<String> {
 
 #[test]
 fn code_blocks_keep_their_text_exactly() {
-    // In code, every space and line break matters, so cleanup and both exports must pass on exactly
-    // the content of the readable part of the page
+    // Whitespace and line breaks are significant in code blocks, so cleanup,
+    // HTML rendering, and Markdown export must preserve extracted code verbatim.
     for site in SITES {
         let book = site.book();
         let out = TempDir::new().unwrap();
@@ -454,8 +453,7 @@ fn code_blocks_keep_their_text_exactly() {
             let expected = code_blocks(readable.content.unwrap().to_string().as_str());
             assert_eq!(code_blocks(content_html(chapter).as_str()), expected);
 
-            // That is also what the page itself contains: every code block of the chapter is one of
-            // the page's, including line breaks
+            // Verify every code block matches the original source page verbatim, including line breaks.
             let on_the_page = code_blocks(page.as_str());
             for block in &expected {
                 assert!(
@@ -545,7 +543,7 @@ fn markdown_export_is_linked_end_to_end() {
         for (file, (order, chapter)) in files.iter().zip(&chapters) {
             for destination in markdown_destinations(read(file).as_str()) {
                 if destination.contains("://") || destination.starts_with("mailto:") {
-                    // No link to a page of the book may point outside the book
+                    // No link to another chapter of the book may remain an external URL (a chapter's own Source link still points to its page)
                     let page = destination.split('#').next().unwrap();
                     assert!(
                         chapters.iter().all(|(_, c)| c.attribution.source != page)
@@ -783,7 +781,7 @@ fn formulas_drawn_by_a_script_are_read_as_math_and_every_format_shows_them() {
     ));
     assert_valid_epub(&epub_path);
 
-    // Markdown writes the TeX of its math, and the corpus writes the nearest text
+    // Markdown writes the TeX of its math, and plain text writes the nearest text
     let markdown = content_markdown(chapter);
     assert!(markdown.contains("| $B_0$ on $W_0$ |"), "{}", markdown);
     assert!(plain_text(&chapter.blocks).contains("B₀ on W₀"));
@@ -856,20 +854,20 @@ fn the_plugins_a_client_registers_export_alone_and_all_together_end_to_end() {
         }
         assert!(plugin_named(&registered, "asciidoc").is_none());
 
-        // A plugin that writes one file exports it under the name the plugin gave it
+        // A single-file plugin exports directly under its emitted filename.
         let single_html = rknit_core::export(book, plugin_named(&registered, "html").unwrap(), &()).unwrap();
         assert_eq!(single_html.filename, "Saved Pages.html");
         let html_str = std::str::from_utf8(&single_html.bytes).unwrap();
         assert!(html_str.contains("data:image/"));
 
-        // A plugin that writes several files exports them zipped in a folder named after the book.
-        // The zip is named after the book and the plugin.
+        // A multi-file plugin zips its files inside a folder named after the book
+        // as `<title>.<plugin-id>.zip`.
         let markdown = rknit_core::export(book, plugin_named(&registered, "markdown").unwrap(), &()).unwrap();
         assert_eq!(markdown.filename, "Saved Pages.markdown.zip");
         let zipped = zip::ZipArchive::new(std::io::Cursor::new(&markdown.bytes)).unwrap();
         assert!(zipped.file_names().any(|name| name == "Saved Pages/README.md"));
 
-        // All ten together are one `.zip`, each in its group's folder
+        // Combined export bundles all ten formats into one `.zip`, organized by group folder.
         let exporting: Vec<Exporting> = registered
             .iter()
             .map(|(group, plugin)| Exporting {

@@ -25,7 +25,7 @@ impl RendererPlugin for TextPack {
         PluginMetadata {
             id: "textpack".to_string(),
             name: "TextPack (.textpack — Bear, Ulysses, Craft)".to_string(),
-            description: "Single-file TextBundle v2 archive with info.json, text.md, and assets/. ReadKnit is not affiliated with Bear, Ulysses or Craft".to_string(),
+            description: "Single-file TextBundle v2 archive with info.json, text.md, and assets/. ReadKnit is not affiliated with Bear, Ulysses, or Craft.".to_string(),
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             approved_deps: vec![],

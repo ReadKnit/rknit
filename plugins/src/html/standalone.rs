@@ -43,7 +43,7 @@ impl RendererPlugin for StandaloneHtml {
         PluginMetadata {
             id: "html".to_string(),
             name: "Google Docs & Confluence (.html)".to_string(),
-            description: "Single self-contained HTML file with embedded base64 images and TOC. ReadKnit is not affiliated with Google or Atlassian".to_string(),
+            description: "Single self-contained HTML file with embedded base64 images and table of contents. ReadKnit is not affiliated with Google or Atlassian.".to_string(),
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             approved_deps: vec![],
@@ -201,7 +201,7 @@ fn prefix_blocks(blocks: &[Block], order: u16) -> Vec<Block> {
             }
             match &mut block.kind {
                 BlockKind::Heading { level, .. } => {
-                    // Book is h1 and chapter title is h2, so inner headings start at h3..h6
+                    // Book title is h1 and chapter title is h2, so inner headings are shifted into h3..h6
                     *level = (*level).saturating_add(1).clamp(3, 6);
                 }
                 BlockKind::List { items, .. } => {

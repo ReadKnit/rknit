@@ -1,6 +1,6 @@
-//! Base64 (RFC 4648, padded), used to write bytes as text: the images that
-//! the single-file HTML embeds as `data:` URIs, and the tokens of a tiktoken
-//! vocabulary.
+//! Base64 (RFC 4648, padded), used to encode and decode bytes as text:
+//! encoding images as `data:` URIs in single-file HTML, and decoding the
+//! tokens of a tiktoken vocabulary.
 
 const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 

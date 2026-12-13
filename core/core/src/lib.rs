@@ -1,15 +1,11 @@
-//! The core of ReadKnit. It stores every document of the library as IR and
-//! carries out the user's requests. A fetch reads a `Source` into the
-//! library. An export turns the files that a client's plugins write for a
-//! stored document into the file the client saves (`export`). Progress is
-//! passed to the caller's `ProgressTracker` as the source reports it.
+//! Core ReadKnit library and export coordinator. Stores documents as IR in
+//! SQLite, executes fetches through the [`rknit_api::contract::Source`] trait,
+//! forwards progress to [`rknit_api::contract::ProgressTracker`], and packages
+//! plugin outputs via [`export`] and [`export_together`].
 //!
-//! The core reaches a source through its trait (`rknit_api::contract`) and a
-//! renderer through the plugin contract (`rknit_api::plugin`). It names no
-//! export format. Every format is a plugin that its client registers: a
-//! browser's plugins are scripts, and ReadKnit's built-in Rust plugins are
-//! `rknit-plugins`. The web is the only source, and this crate re-exports it
-//! (`web`).
+//! This crate names no export format; clients register whichever plugins they
+//! support (`rknit-plugins` for Rust clients, or JavaScript plugins in the
+//! browser). The web source is re-exported as [`web`].
 
 mod export;
 mod library;

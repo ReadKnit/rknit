@@ -1,5 +1,6 @@
-//! Writes a document as an EPUB. `EpubPackage` lays it out as an EPUB package, which is also what a
-//! preview displays, and `Epub` zips the package into an EPUB file.
+//! Writes a document as an EPUB 3 package. `EpubPackage` lays out the package
+//! files (also used for in-app previews), and `Epub` zips them into a `.epub`
+//! archive.
 
 mod chapter;
 mod content_opf;
@@ -50,7 +51,7 @@ const BOOK_CSS_PATH: &str = "Styles/book_stylesheet.css";
 /// Path of the navigation document inside the EPUB.
 const NAV_PATH: &str = "nav.xhtml";
 
-/// Path of the table of contents for reading systems older than EPUB 3 inside the EPUB.
+/// Path inside the EPUB of the table of contents for reading systems older than EPUB 3.
 const NCX_PATH: &str = "toc.ncx";
 
 fn chapter_file_name(display_order: u16) -> String {
@@ -80,13 +81,13 @@ pub fn chapter_paths(document: &Document) -> Vec<String> {
         .collect()
 }
 
-/// Lays a document out as an EPUB package in a folder: the chapter files, the images, the
-/// stylesheets, `content.opf`, `nav.xhtml`, `toc.ncx` and the container files. This is the unzipped
-/// content of an EPUB file, and what a preview displays.
+/// Lays out an unzipped EPUB 3 package into an [`Output`]: chapter XHTML files,
+/// images, stylesheets, `content.opf`, `nav.xhtml`, `toc.ncx`, and container
+/// metadata. Used both to build `.epub` archives and to render local previews.
 pub struct EpubPackage {
-    /// The book's custom CSS, applied on top of the reader stylesheet
+    /// Custom CSS appended after the built-in reader stylesheet.
     pub css: String,
-    /// The cover image. A package for a preview does not need one.
+    /// Optional cover image asset (not required when rendering a preview).
     pub cover: Option<Asset>,
 }
 
@@ -109,8 +110,8 @@ impl EpubPackage {
             let file = chapter_file_name(order);
             let content = Html {
                 href: &|href| links.localize(href, &file),
-                // An EPUB may only display the images it contains, so any other image becomes a
-                // link to it
+                // An EPUB may only display the images it contains, so any remote image becomes a
+                // link to that image
                 image_src: &|source| match source {
                     ImageSource::Asset { path } => Some(format!("../{}", path)),
                     ImageSource::Remote { url, .. } if url.contains("://") => None,
@@ -200,7 +201,7 @@ pub fn cover(extension: &str, data: Vec<u8>) -> Result<Asset> {
     let extension = extension.to_lowercase();
     let mime_type = MimeType::of_extension(&extension)
         .filter(|mime_type| !matches!(mime_type, MimeType::GIF | MimeType::WEBP))
-        .ok_or_else(|| Error::new(format!("The type of the cover image: {} is not supported", extension)))?;
+        .ok_or_else(|| Error::new(format!("Unsupported cover image type: {}", extension)))?;
     Ok(Asset {
         path: format!("cover.{}", extension),
         mime_type,
@@ -230,7 +231,7 @@ impl RendererPlugin for Epub {
         PluginMetadata {
             id: "epub".to_string(),
             name: "EPUB (.epub)".to_string(),
-            description: "EPUB 3 e-book with table of contents, styles, MathML, and cover".to_string(),
+            description: "EPUB 3 e-book with table of contents, styles, MathML, and cover.".to_string(),
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             approved_deps: vec![],

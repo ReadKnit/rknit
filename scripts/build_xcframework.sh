@@ -1,14 +1,19 @@
 #!/bin/bash
-# Builds ReadKnit for Swift: the Rust library as a binary framework, and the
-# Swift bindings that UniFFI generates for it, into dist/. The Swift package
-# (github.com/ReadKnit/swift) runs this script on the engine version it
-# specifies and uses both outputs.
+# Builds ReadKnit for Swift: compiles the static Rust library into an
+# XCFramework and generates UniFFI Swift bindings in `dist/`. The Swift
+# package (github.com/ReadKnit/swift) invokes this script for its pinned
+# engine version.
 #
-#   dist/ReadKnitFFI.xcframework   the static library, for macOS on Apple silicon
-#   dist/ReadKnit.swift            the bindings
+# Outputs:
+#   dist/ReadKnitFFI.xcframework   static library for this Mac's architecture (arm64 on Apple silicon)
+#   dist/ReadKnit.swift            generated Swift bindings
 #
-#   scripts/build_xcframework.sh          # release
-#   scripts/build_xcframework.sh debug    # debug, quicker to build
+# Requirements: Rust (`rustup`), Xcode (`xcodebuild`), and optionally
+# `cargo-about` to bundle `THIRD-PARTY-LICENSES.md` inside the XCFramework.
+#
+# Usage:
+#   scripts/build_xcframework.sh          # release build
+#   scripts/build_xcframework.sh debug    # faster debug build
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,8 +43,11 @@ xcodebuild -create-xcframework \
   -library "${built}/librknit_ffi.a" -headers "${work}/headers" \
   -output "${dist}/ReadKnitFFI.xcframework" > /dev/null
 cp "${work}/bindings/ReadKnit.swift" "${dist}/"
-# Ship the licenses of the framework's dependencies inside the framework. This
-# copies the committed list. scripts/release.sh releases only when the
-# committed list matches the build's list.
-cp "${root}/LICENSE" "${root}/NOTICE.md" "${root}/THIRD-PARTY-LICENSES.md" "${dist}/ReadKnitFFI.xcframework/"
+# Bundle license notices inside the XCFramework; generate third-party licenses
+# for rknit-ffi's host-target dependencies when `cargo-about` is installed.
+cp "${root}/LICENSE" "${dist}/ReadKnitFFI.xcframework/"
+if command -v cargo-about > /dev/null 2>&1; then
+  host_target=$(rustc -vV | awk '/^host:/ { print $2 }')
+  "${root}/bindings/third_party.sh" bindings/ffi "${host_target}" "${dist}/ReadKnitFFI.xcframework/THIRD-PARTY-LICENSES.md"
+fi
 echo "Built dist/ReadKnitFFI.xcframework and dist/ReadKnit.swift"

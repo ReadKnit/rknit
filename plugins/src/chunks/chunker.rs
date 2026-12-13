@@ -53,11 +53,11 @@ impl Default for ChunkConfig {
 impl ChunkConfig {
     pub fn validate(&self) -> Result<()> {
         if self.max_tokens == 0 {
-            return Err(Error::new("Chunk max_tokens must be at least 1"));
+            return Err(Error::new("Max tokens must be at least 1"));
         }
         if self.overlap_tokens >= self.max_tokens {
             return Err(Error::new(format!(
-                "Chunk overlap_tokens ({}) must be smaller than max_tokens ({})",
+                "Overlap tokens ({}) must be smaller than Max tokens ({})",
                 self.overlap_tokens, self.max_tokens
             )));
         }
@@ -132,7 +132,7 @@ impl RendererPlugin for Chunks<'_> {
         PluginMetadata {
             id: "chunks".to_string(),
             name: "Embedding Chunks (.chunks.jsonl)".to_string(),
-            description: "AST-aware token-budgeted passages with citations and image descriptions".to_string(),
+            description: "Structure-aware, token-budgeted passages with citations and image descriptions.".to_string(),
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             approved_deps: vec![],
@@ -209,8 +209,7 @@ fn walk_sections(
             section_path.push(clean_title.to_string());
         }
 
-        // A section with no content of its own (a part's title, a page that failed to download)
-        // produces no chunk
+        // Skip sections with no body blocks (for example, part dividers or failed-page placeholders).
         if !section.blocks.is_empty() {
             chunk_section(document, section, order, &section_path, doc_key, config, tokenizer, out);
         }
@@ -453,7 +452,7 @@ fn pack_section_units(
             }
 
             // If even the immediately preceding unit alone was larger than `overlap_tokens`,
-            // take a trailing sentence/token tail from it when room permits.
+            // take a word-aligned token tail from it when room permits.
             if overlap_selected.is_empty() {
                 if let Some(tail_unit) = trailing_overlap_slice(&units[cursor - 1], config.overlap_tokens, tokenizer) {
                     let probe = vec![tail_unit.clone(), units[cursor].clone()];

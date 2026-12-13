@@ -1,10 +1,8 @@
-//! Reads a site's AI-use reservations: whether it reserves its pages from
-//! AI training or from text and data mining. A site states this in its
-//! `robots.txt` (a `Content-Signal`) or in `/.well-known/tdmrep.json` (an
-//! entry with `tdm-reservation` 1). A read checks the site of each of its
-//! pages after the pages are read. The document stores the result
-//! (`Document::reserved`), so a client can inform the user before the
-//! document is sent to a model. A reservation does not block anything.
+//! Detects site-level opt-outs from AI training and text and data mining via
+//! `robots.txt` (`Content-Signal`) and `/.well-known/tdmrep.json`
+//! (`tdm-reservation: 1`). Checked after fetching a document's pages and stored
+//! in `Document::reserved` so clients can notify the user before AI or
+//! embedding export. Reservations are informational and never block content.
 
 use super::robots::Robots;
 use super::{Downloader, UrlDesc};

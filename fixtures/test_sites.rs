@@ -1,8 +1,9 @@
 //! Purpose-built test sites, stored as files and served to the engine
 //! instead of the network. Every page, picture and listing in them was
 //! created for these tests. None is copied from a site on the web. Each
-//! crate's tests include this file. Its paths are relative to the crate's
-//! folder, which is two folders below the folder that contains `fixtures`.
+//! crate's tests include this file. It locates files through
+//! `READKNIT_FIXTURES`, which `.cargo/config.toml` sets to the `fixtures`
+//! folder for every crate.
 
 use rknit_api::contract::{Download, Error, ErrorCode, ProgressTracker, Result};
 use rknit_sources::web::{Downloader, UrlDesc};
@@ -70,8 +71,8 @@ pub fn handbook_urls() -> Vec<UrlDesc> {
         .collect()
 }
 
-/// Notes Example: notes whose formulas a script renders, with one page per
-/// rendering method, stored as a browser shows them after rendering.
+/// Notes Example: notes with rendered formulas, one page per rendering method
+/// (MathJax 2, 3 and 4, KaTeX, and a wiki), stored as a browser shows them.
 pub const FORMULAS: &str = "formulas";
 /// Rendered by MathJax 4, which keeps only the TeX. Includes a table of
 /// formulas.

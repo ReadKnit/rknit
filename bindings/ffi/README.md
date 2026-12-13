@@ -1,17 +1,17 @@
 # rknit-ffi
 
-ReadKnit for Swift (and any language UniFFI generates bindings for). The crate only converts types: the core's types cross the boundary as records, and the calls are the core's calls.
+UniFFI bindings exposing the ReadKnit engine to Swift (and other UniFFI target languages).
 
-- **`Library`**: the library's calls, plus `refetch` and the exports. Each export is written by the plugin for its format, from the plugins bundled with the app ([rknit-plugins](../../plugins)). The plugins receive the app's settings.
-- **`discover_toc`**, **`links_in_html`**: for a New Book screen.
-- **The app implements** `PageLoader` (returns a page's HTML or a file's bytes) and `FetchObserver` (receives a fetch's downloads and failures). Without a loader, downloads use plain HTTP.
+- **`Library`:** Wraps core library operations, `refetch`, and multi-format export using [rknit-plugins](../../plugins).
+- **`discover_toc` and `links_in_html`:** Table-of-contents discovery and manual link selection.
+- **Host callbacks:** Implement `PageLoader` (to load pages and assets with an app's session) and `FetchObserver` (for progress and failure notifications). Omitting `PageLoader` falls back to direct HTTP without cookies.
 
-Every call blocks until it completes, so call them off the main thread.
+All FFI calls block synchronously; invoke them off the main thread.
 
-## Build
+## Build and Test
 
-[scripts/build_xcframework.sh](../../scripts/build_xcframework.sh) builds the library, generates the Swift bindings and packages the library as `ReadKnitFFI.xcframework`, in `dist/`. The Swift package, [swift](https://github.com/ReadKnit/swift), runs the script on the engine version it specifies and uses both outputs.
+Run `scripts/build_xcframework.sh` from the workspace root to generate `ReadKnit.swift` and `ReadKnitFFI.xcframework` in `dist/` (consumed by [ReadKnit/swift](https://github.com/ReadKnit/swift)).
 
-## Tests
-
-`cargo test -p rknit-ffi`.
+```bash
+cargo test -p rknit-ffi
+```

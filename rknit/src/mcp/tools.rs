@@ -1,8 +1,7 @@
-//! The implementation of each tool: a blocking function over the library
-//! file and the downloader, built from the core's calls. Each call opens the
-//! library and closes it when it returns. A tool's input is a type in this
-//! file, and the assistant reads the type's field comments as the tool's
-//! input schema. A tool's output is one of the engine's types.
+//! Blocking implementations of each MCP tool over the library file and
+//! downloader. Each library call opens and closes the SQLite connection on
+//! demand. Field doc comments on the input types below become the JSON Schema
+//! descriptions seen by MCP clients.
 
 use rknit_core::contract::{Disk, Error, Failure, Following, Output, Progress, ProgressTracker, Rendering, Result};
 use rknit_core::ir::{Details, Missing};
@@ -20,39 +19,38 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// The page that `discover_toc` searches.
+/// Input for `discover_toc`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Page {
-    /// The URL of the page that lists the wanted pages: a book's contents
-    /// page, a documentation page with its sidebar, or a blog's front page or
-    /// archive.
+    /// URL of the page to inspect for tables of contents (such as a book's
+    /// index page, a documentation page with a sidebar, or a blog archive).
     pub url: String,
 }
 
-/// A book in the library.
+/// Input identifying a book in the library.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Book {
-    /// The book's id, as returned by `fetch` and `list_documents`.
+    /// Book ID returned by `fetch` or `list_documents`.
     pub id: i64,
 }
 
-/// The details given for a book. A detail that is omitted is not set.
+/// Optional book metadata fields. Omitted fields are left unset or unchanged.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct GivenDetails {
-    /// The book's title.
+    /// Book title.
     pub title: Option<String>,
-    /// The book's author.
+    /// Book author.
     pub author: Option<String>,
-    /// The book's publisher. For web pages, this is the site.
+    /// Book publisher (defaults to the site's hostname for web pages).
     pub publisher: Option<String>,
-    /// A few sentences describing what the book is about.
+    /// Short summary describing what the book is about.
     pub description: Option<String>,
-    /// The language code of the book's text, such as "en", "nl" or "it".
+    /// BCP 47 language code for the book's text (for example, `"en"`, `"nl"`, or `"it"`).
     pub lang_code: Option<String>,
 }
 
 impl GivenDetails {
-    /// Returns `kept` with each given detail replacing its value.
+    /// Merges any provided fields over `kept`.
     fn over(self, kept: Details) -> Details {
         Details {
             title: self.title.unwrap_or(kept.title),
@@ -64,40 +62,35 @@ impl GivenDetails {
     }
 }
 
-/// The pages to fetch into a new book: either the pages themselves (`urls`)
-/// or a table of contents of a page (`url` with `toc`).
+/// Input for `fetch`: either explicit page URLs (`urls`) or a discovered table
+/// of contents (`url` with `toc`).
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct Fetch {
-    /// The URLs of the pages themselves, in reading order. Each page becomes
-    /// a chapter. Give either this, or `url` with `toc`.
+    /// Explicit page URLs to fetch in reading order (each becomes a chapter).
+    /// Provide either `urls` or `url` together with `toc`.
     pub urls: Option<Vec<String>>,
-    /// The URL of the page where a table of contents was found: the `url`
-    /// that was passed to `discover_toc`. Give it together with `toc`.
+    /// URL of the page passed to `discover_toc`. Provide together with `toc`.
     pub url: Option<String>,
-    /// The table of contents of `url` that lists the pages: the `source` of
-    /// one that `discover_toc` returned (`navigation`, `article_list`, `feed`
-    /// or `sitemap_xml`).
+    /// Discovery method (`source`) of the chosen candidate from `discover_toc`
+    /// (`navigation`, `article_list`, `feed`, or `sitemap_xml`).
     pub toc: Option<String>,
-    /// The `label` of that table of contents. It distinguishes the table from
-    /// another one with the same `source`. If omitted, the first table with
-    /// that `source` is used.
+    /// Label of the chosen table of contents, used to disambiguate candidates
+    /// with the same `source`. Defaults to the first matching candidate.
     pub toc_label: Option<String>,
-    /// URLs to exclude from the book, written exactly as they appear in the
-    /// table of contents. Excluding a page does not exclude the pages nested
-    /// under it. List those too to exclude them.
+    /// Exact page URLs from the table of contents to exclude. Excluding a
+    /// parent page does not exclude its nested subpages; list them explicitly
+    /// to skip them too.
     pub exclude: Option<Vec<String>>,
-    /// Also fetch the same-site pages that the book's pages link to, into an
-    /// appendix. If omitted, only the listed pages are fetched.
+    /// Also fetch linked same-site pages into an appendix. Defaults to `false`.
     pub follow_internal_links: Option<bool>,
-    /// The book's details. Any detail that is omitted comes from the first
-    /// page: its title, description, language and author, and its site as
-    /// the publisher.
+    /// Optional metadata overrides. Omitted fields default to metadata from
+    /// the first readable page (title, description, language, author, and host
+    /// as publisher).
     pub details: Option<GivenDetails>,
 }
 
 impl Fetch {
-    /// Returns the origin of the book's pages, as the book stores it, so that
-    /// any client can fetch the book again.
+    /// Builds the `Origin` record stored with the book so it can be refetched later.
     fn origin(&self) -> Result<Origin> {
         let origin = Origin {
             excluded: self.exclude.clone().unwrap_or_default(),
@@ -110,7 +103,12 @@ impl Fetch {
                 toc: "links".to_string(),
                 toc_label: "Links given by the assistant".to_string(),
                 links: self.urls.as_ref().map(|urls| {
-                    urls.iter().map(|url| UrlDesc { url: url.clone(), ..Default::default() }).collect()
+                    urls.iter()
+                        .map(|url| UrlDesc {
+                            url: url.clone(),
+                            ..Default::default()
+                        })
+                        .collect()
                 }),
                 ..origin
             }),
@@ -121,14 +119,14 @@ impl Fetch {
                 ..origin
             }),
             _ => Err(Error::new(
-                "Give either `urls`, the pages themselves, or `url` with `toc`, a table of contents that `discover_toc` returned",
+                "Provide either `urls` (page URLs in reading order) or `url` together with `toc` (from `discover_toc`)",
             )),
         }
     }
 }
 
-/// A book after a read: its current state in the library, and every
-/// download that failed during the read.
+/// Result returned by `fetch` and `refetch`: stored book summary plus all
+/// download failures encountered during the fetch.
 #[derive(Debug, Serialize)]
 pub struct Fetched {
     #[serde(flatten)]
@@ -136,7 +134,7 @@ pub struct Fetched {
     pub failed: Vec<Failure>,
 }
 
-/// A book with its section outline.
+/// Book summary combined with its nested section outline.
 #[derive(Debug, Serialize)]
 pub struct Outlined {
     #[serde(flatten)]
@@ -144,73 +142,70 @@ pub struct Outlined {
     pub sections: Vec<OutlineSection>,
 }
 
-/// One section of a book.
+/// Input for `read_section`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SectionOfBook {
-    /// The book's id.
+    /// Book ID.
     pub id: i64,
-    /// The section's number: its `display_order` in the outline that
-    /// `get_document` returns, starting at 1.
+    /// 1-based section index (`display_order`) from `get_document`.
     pub section: u16,
 }
 
-/// A search of the library.
+/// Input for `search`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Search {
-    /// The words to search for, separated by spaces. A section matches when
-    /// it contains every word. A word matches any part of a word ("torch"
-    /// finds "PyTorch"), ignoring case and accents. Words shorter than three
-    /// letters are ignored.
+    /// Space-separated search terms. A section matches when it contains every
+    /// term as a case- and accent-insensitive substring ("torch" matches
+    /// "PyTorch"). Terms shorter than three characters are ignored.
     pub query: String,
-    /// The maximum number of sections to return. Defaults to 20.
+    /// Maximum number of matching sections to return (default: 20).
     pub limit: Option<u32>,
 }
 
-/// The changes to a book's details.
+/// Input for `update_details`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UpdateDetails {
-    /// The book's id.
+    /// Book ID.
     pub id: i64,
     #[serde(flatten)]
     pub details: GivenDetails,
 }
 
-/// The file formats a book can be exported in: the ids of the plugins built
-/// into the server.
+/// Supported export formats.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
-    /// One `.epub` file, for a reading app or an e-reader.
+    /// Single `.epub` e-book file.
     Epub,
-    /// A `.zip` of a folder that contains `README.md` with the table of
-    /// contents, one file per section, and the images.
+    /// `.zip` archive of Markdown files (`README.md`, one file per section,
+    /// and local images).
     Markdown,
-    /// One `.jsonl` file with one line per section, containing its text and
-    /// its HTML.
+    /// Single `.jsonl` file with one JSON record per section (plain text,
+    /// XHTML, and metadata).
     Jsonl,
-    /// One `.jsonl` file of structure-preserving embedding chunks, sized by
+    /// Single `.jsonl` file of structure-preserving embedding chunks sized by
     /// a tokenizer.
     Chunks,
-    /// A `.zip` of an Obsidian / Foam vault with YAML frontmatter, `_Index.md`,
-    /// `[[Wikilinks#Heading]]`, and `![[Images/...]]`.
+    /// `.zip` archive of an Obsidian / Foam vault with YAML frontmatter,
+    /// `_Index.md`, `[[Wikilinks#Heading]]`, and `![[Images/...]]`.
     Obsidian,
-    /// One TextBundle v2 `.textpack` archive for Bear, Ulysses, and Craft.
+    /// Single TextBundle v2 `.textpack` archive for Bear, Ulysses, and Craft.
     Textpack,
-    /// A `.zip` of Logseq outliner pages (`pages/*.md` and `assets/Images/*`).
+    /// `.zip` archive of Logseq outliner pages (`pages/*.md` and
+    /// `assets/Images/*`).
     Logseq,
-    /// One Roam Research import-ready graph `.roam.json` file.
+    /// Single Roam Research import-ready graph JSON file (`.roam.json`).
     Roam,
-    /// One Notion Markdown & CSV `.notion.zip` archive with nested subpage
-    /// folders and `Chapters.csv`.
+    /// Single Notion Markdown & CSV archive (`.notion.zip`) with nested
+    /// subpage folders and `Chapters.csv`.
     Notion,
-    /// One self-contained `.html` file with base64 images for Google Docs
-    /// and Confluence.
+    /// Single self-contained `.html` file with embedded base64 images for
+    /// Google Docs and Confluence.
     Html,
 }
 
 impl Format {
-    /// Returns the id of the plugin that writes the format: the format's name
-    /// as a request spells it.
+    /// Returns the plugin ID corresponding to this format.
     fn id(self) -> String {
         serde_json::to_value(self)
             .ok()
@@ -219,7 +214,7 @@ impl Format {
     }
 }
 
-/// A supported tokenizer preset and whether it is cached beside the library.
+/// Tokenizer preset entry together with whether it is cached locally.
 #[derive(Debug, Serialize)]
 pub struct ListedTokenizer {
     #[serde(flatten)]
@@ -227,38 +222,39 @@ pub struct ListedTokenizer {
     pub cached: bool,
 }
 
-/// A book to export to a file.
+/// Input for `export`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Export {
-    /// The book's id.
+    /// Book ID.
     pub id: i64,
     pub format: Format,
-    /// The absolute path of the output file (`~` is not expanded): `.epub`,
-    /// `.jsonl`, `.textpack`, `.roam.json`, `.notion.zip`, `.html`, or `.zip`
-    /// for `markdown`, `obsidian`, and `logseq`. Missing parent folders are
-    /// created. An existing file is replaced.
+    /// Absolute output file path (`~` is not expanded): `.epub`, `.jsonl`,
+    /// `.textpack`, `.roam.json`, `.notion.zip`, `.html`, or `.zip` for
+    /// `markdown`, `obsidian`, and `logseq`. Missing parent directories are
+    /// created, and any existing file is overwritten.
     pub path: String,
-    /// For `epub`: the path of a PNG, JPEG or SVG file to use
-    /// as the cover. If omitted, the book has no cover image.
+    /// For `epub`: path to a PNG, JPEG, or SVG cover image file. Omit for no
+    /// cover image.
     pub cover_image: Option<String>,
-    /// For `epub`: custom CSS for the book, applied on top of the
-    /// default stylesheet that every book uses.
+    /// For `epub`: raw CSS text (not a file path) applied on top of ReadKnit's
+    /// default reader stylesheet.
     pub css: Option<String>,
-    /// For `chunks`: preset id (`heuristic`, `cl100k_base`,
+    /// For `chunks`: tokenizer spec—a preset ID (`heuristic`, `cl100k_base`,
     /// `o200k_base`, `voyage-3`, `bge-small-en-v1.5`, `bge-m3`,
-    /// `nomic-embed-text-v1.5`, `qwen3-embedding`), HuggingFace `org/model`
-    /// repo, or path to a `.tiktoken` / `tokenizer.json` file. Defaults to
-    /// `heuristic`.
+    /// `nomic-embed-text-v1.5`, `qwen3-embedding`), Hugging Face `org/model`
+    /// slug, direct URL, or local `.tiktoken` / `tokenizer.json` path.
+    /// Defaults to `heuristic`.
     pub tokenizer: Option<String>,
-    /// For `chunks`: maximum tokens per chunk (default 512).
+    /// For `chunks`: maximum tokens per chunk (default: 512).
     pub max_tokens: Option<usize>,
-    /// For `chunks`: trailing token overlap within a section (default 64).
+    /// For `chunks`: trailing token overlap between consecutive chunks within
+    /// a section (default: 64).
     pub overlap_tokens: Option<usize>,
-    /// For `chunks`: prepend `Book > Section > Heading` context line
-    /// (default true).
+    /// For `chunks`: prepend a `Book > Section > Heading` breadcrumb line
+    /// (default: `true`).
     pub prepend_heading_path: Option<bool>,
-    /// For `chunks`: include image `alt` descriptions in chunk `text`
-    /// (default true).
+    /// For `chunks`: include image `alt` descriptions in plain-text output
+    /// (default: `true`).
     pub include_image_alt: Option<bool>,
 }
 
@@ -268,22 +264,21 @@ pub fn discover_toc(downloader: &dyn Downloader, url: &str) -> Result<Vec<TocCan
     Ok(toc_discovery::discover_toc(&page, url, downloader))
 }
 
-/// A callback that receives a read's progress each time a download finishes.
-/// The read calls it from its download threads, one call at a time and in
-/// order.
+/// Callback invoked on download threads after each completed download (serialized
+/// and in completion order).
 pub type Report = Box<dyn Fn(&Progress) + Send + Sync>;
 
-/// Tracks a read for a tool. `report` receives the progress, and the read
-/// continues after each failure. Returns the same tracker twice: once to
-/// query the failures after the read ends, and once as the type the engine
-/// accepts.
+/// Tracks fetch progress for an MCP tool call. `report` receives each progress
+/// update, and the fetch continues past individual download failures. Returns
+/// both the concrete `Following` tracker (to inspect failures afterward) and a
+/// trait object for the engine.
 fn following(report: Report) -> (Arc<Following>, Arc<dyn ProgressTracker>) {
     let following = Arc::new(Following::new(false, move |progress, _| report(progress)));
     (following.clone(), following)
 }
 
-/// Returns document `id` as stored in the library after `following`'s read
-/// has ended.
+/// Builds a `Fetched` response for document `id` using the failures recorded by
+/// `following`.
 fn fetched(library: &Library, id: i64, following: &Following) -> Result<Fetched> {
     Ok(Fetched {
         document: library.summary(id)?,
@@ -317,7 +312,8 @@ pub fn get_document(library: &str, id: i64) -> Result<Outlined> {
 }
 
 /// Returns one section of a book as Markdown, under its title. Its links
-/// and images keep the targets they had in the page.
+/// keep the URLs they had in the page, while downloaded images use their
+/// stored asset paths.
 pub fn read_section(library: &str, request: SectionOfBook) -> Result<String> {
     let section = Library::open(library)?.section(request.id, request.section)?;
     let content = Markdown {
@@ -328,13 +324,14 @@ pub fn read_section(library: &str, request: SectionOfBook) -> Result<String> {
     Ok(format!("# {}\n\n{}", escape_text(&section.title), content))
 }
 
-/// Returns the sections of every book that contain each word of
-/// `request.query`, best first.
+/// Searches all books for sections matching every word in `request.query`,
+/// ranked by relevance.
 pub fn search(library: &str, request: Search) -> Result<Vec<SearchHit>> {
     Library::open(library)?.search(&request.query, request.limit.unwrap_or(20))
 }
 
-/// Changes only the given details of a book, and returns the updated book.
+/// Updates only the specified metadata fields on a book and returns the
+/// updated summary.
 pub fn update_details(library: &str, request: UpdateDetails) -> Result<DocumentSummary> {
     let mut library = Library::open(library)?;
     let details = request.details.over(library.summary(request.id)?.details);
@@ -342,7 +339,7 @@ pub fn update_details(library: &str, request: UpdateDetails) -> Result<DocumentS
     library.summary(request.id)
 }
 
-/// Removes a book, and returns the book as it was before removal.
+/// Deletes a book from the library and returns its previous summary.
 pub fn delete_document(library: &str, id: i64) -> Result<DocumentSummary> {
     let mut library = Library::open(library)?;
     let document = library.summary(id)?;
@@ -416,7 +413,8 @@ pub fn export(library_path: &str, downloader: &dyn Downloader, request: Export) 
         tokenizer: tokenizer.as_ref(),
     });
     let format = request.format.id();
-    let plugin = plugin_named(&plugins, &format).ok_or_else(|| Error::new(format!("No plugin writes {}", format)))?;
+    let plugin =
+        plugin_named(&plugins, &format).ok_or_else(|| Error::new(format!("Unsupported export format: {}", format)))?;
 
     let exported = rknit_core::export(&library.document(request.id)?, plugin, &())?;
     let mut output = Disk::at(&request.path);
@@ -424,15 +422,14 @@ pub fn export(library_path: &str, downloader: &dyn Downloader, request: Export) 
     Ok(Rendering::at(&output))
 }
 
-/// Fetches a book's missing pages and images again, and returns what is
-/// still missing.
+/// Retries missing pages and images for book `id` and returns any items still missing.
 pub fn retry_missing(library: &str, downloader: Arc<dyn Downloader>, id: i64, report: Report) -> Result<Vec<Missing>> {
     let (_, progress) = following(report);
     Library::open(library)?.read_missing(id, &WebSource::new(vec![], downloader), &progress)
 }
 
-/// Fetches a book again from the origin of its pages, with their current
-/// content, and replaces it in place. The book's id and details are kept.
+/// Re-fetches book `id` from its stored origin and replaces its content in place,
+/// preserving its ID and metadata.
 pub fn refetch(library: &str, downloader: Arc<dyn Downloader>, id: i64, report: Report) -> Result<Fetched> {
     let mut library = Library::open(library)?;
     let kept = library.summary(id)?.source;

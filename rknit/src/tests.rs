@@ -1,6 +1,5 @@
-//! Tests of the program as it is run: command lines are parsed and run
-//! against their own library in a temporary folder, with the handbook
-//! fixture instead of the network.
+//! CLI integration tests: parses real command lines and executes them against
+//! temporary SQLite libraries backed by the local handbook fixture.
 
 #[path = "../../fixtures/test_sites.rs"]
 #[allow(dead_code)]
@@ -65,8 +64,7 @@ impl Downloader for OnePageFails {
     }
 }
 
-/// A temporary folder for one test, with the library that the test's
-/// commands use.
+/// Temporary directory holding an isolated test library.
 struct Shelf(TempDir);
 
 impl Shelf {
@@ -74,7 +72,7 @@ impl Shelf {
         Shelf(TempDir::new().unwrap())
     }
 
-    /// Returns the path of a file in the folder.
+    /// Returns the path of a file inside this temporary directory.
     fn file(&self, name: &str) -> String {
         self.0.path().join(name).to_str().unwrap().to_string()
     }
@@ -83,13 +81,13 @@ impl Shelf {
         Library::open(&self.file("library.sqlite")).unwrap()
     }
 
-    /// Runs `rknit` with `arguments` on this library, with the handbook as the
-    /// network, and returns what it prints on stdout.
+    /// Runs `rknit` with `arguments` against this library using the local
+    /// handbook fixture and returns captured stdout.
     fn rknit(&self, arguments: &[&str]) -> Result<String> {
         self.readknit_through(Arc::new(saved_book()), arguments)
     }
 
-    /// Does the same, with downloads going through `downloader`.
+    /// Runs `rknit` with `arguments` using a custom `downloader`.
     fn readknit_through(&self, downloader: Arc<dyn Downloader>, arguments: &[&str]) -> Result<String> {
         let library = self.file("library.sqlite");
         let command_line = ["readknit", "--library", library.as_str()]
@@ -101,10 +99,8 @@ impl Shelf {
         Ok(String::from_utf8(out).unwrap())
     }
 
-    /// Fetches the pages of the handbook's contents page into a new book: the
-    /// eight chapters that the fixture includes, nested as the contents page
-    /// nests them. The pages that the fixture does not include are excluded
-    /// (`not_kept`).
+    /// Fetches the 8 chapters included in the handbook fixture from its table
+    /// of contents, preserving hierarchy and excluding fixture-omitted pages.
     fn fetch_the_book(&self, flags: &[&str]) -> i64 {
         let not_kept: Vec<String> = not_kept()
             .into_iter()
@@ -118,10 +114,9 @@ impl Shelf {
     }
 }
 
-/// Returns the pages that the handbook's contents page lists but the
-/// fixture does not include, in the page's order. A fetch keeps an
-/// unreadable page in its position, so a test of the book's chapters excludes
-/// these pages, as a user would by unchecking them.
+/// Returns TOC URLs not saved in the handbook fixture, in TOC order. Tests
+/// exclude these pages (just as a user would uncheck them) so fetches don't
+/// keep placeholder sections for unsaved chapters.
 fn not_kept() -> Vec<String> {
     fn addresses(urls: &[UrlDesc], into: &mut Vec<String>) {
         for url in urls {
@@ -404,7 +399,7 @@ fn export_writes_a_book_in_each_format() {
     shelf.rknit(&["export", &id, "--jsonl", &jsonl]).unwrap();
     assert_eq!(std::fs::read_to_string(&jsonl).unwrap().lines().count(), 8);
 
-    // Chunks export with default heuristic tokenizer and with a local runtime tokenizer.json
+    // Chunks export with a local runtime tokenizer.json
     let chunks_file = shelf.file("chunks.jsonl");
     let custom_tok = shelf.file("custom-tokenizer.json");
     std::fs::write(
@@ -451,7 +446,7 @@ fn export_writes_a_book_in_each_format() {
     .unwrap();
     assert_eq!(
         run(nowhere, Arc::new(saved_book()), &mut vec![]).unwrap_err().cause,
-        "No folder to keep the tokenizer in: the library :memory: is no file with a folder beside it"
+        "No folder to store the tokenizer in: the library :memory: is not a file in a folder on disk"
     );
 
     // PKB and Cloud Doc exports

@@ -1,8 +1,7 @@
-//! Proposes tables of contents for a page, so the user picks from candidates
-//! instead of selecting the element that contains the links.
-//!
-//! A candidate comes from one of three places: a cluster of links in the page
-//! itself, a feed the page advertises, or the site's `sitemap.xml`.
+//! Discovers candidate tables of contents on a web page so users can pick a
+//! chapter list without manually selecting DOM elements. Candidates are
+//! discovered from in-page link clusters and article lists, advertised
+//! RSS/Atom feeds, and the site's `sitemap.xml`.
 
 use super::dom::{
     absolute_links_to_follow, normalize_text, parse_html_document, replace_relative_urls_with_absolute, NodeExt,
@@ -41,22 +40,23 @@ static CHROME_HINT: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Discovery method that produced a [`TocCandidate`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TocSource {
-    /// A cluster of links in the page, read with its nesting.
+    /// In-page navigation or sidebar link cluster, preserving markup nesting.
     Navigation,
-    /// Repeated items in the page (posts, cards), with one link taken from each.
+    /// Repeated article or post cards on the page (one link extracted per card).
     ArticleList,
-    /// An RSS or Atom feed the page advertises.
+    /// RSS or Atom feed linked from the page.
     Feed,
-    /// The site's `sitemap.xml`.
+    /// Site `sitemap.xml` entries scoped to the page's path prefix.
     SitemapXml,
 }
 
 impl TocSource {
-    /// Returns its name as it is stored and displayed: "navigation",
-    /// "article_list", "feed" or "sitemap_xml".
+    /// Returns the canonical snake_case name (`"navigation"`, `"article_list"`,
+    /// `"feed"`, or `"sitemap_xml"`).
     pub fn name(&self) -> String {
         serde_json::to_value(self)
             .ok()
@@ -65,13 +65,14 @@ impl TocSource {
     }
 }
 
-/// One table of contents the user can choose.
+/// Candidate table of contents discovered on a page.
 #[derive(Debug, Clone, Serialize)]
 pub struct TocCandidate {
     pub source: TocSource,
-    /// Distinguishes the candidates for the user.
+    /// Optional descriptor extracted from the source (such as an `aria-label`,
+    /// landmark region, feed title, or sitemap path prefix); may be empty.
     pub label: String,
-    /// The number of URLs in `urls`, including sub-URLs.
+    /// Total number of URLs in `urls`, including nested `sub_urls`.
     pub url_count: u16,
     pub urls: Vec<UrlDesc>,
 }
@@ -114,13 +115,13 @@ fn web_page_address(href: &str) -> Option<String> {
     Some(page_key(target.as_str()))
 }
 
-/// Returns every candidate for the page, best first: the ones found in the
-/// page, then its feeds, then the site's sitemap. The feeds and the sitemap
-/// are read through `downloader`. The address may itself be a feed. If
-/// `page_html` is the raw feed, it is parsed directly. If `page_html` is a
-/// web view's rendering of the feed, which is a page with no candidates, the
-/// address is downloaded to check. A page that has its own tables of
-/// contents is not downloaded again.
+/// Discovers all candidate tables of contents for `page_url`, ranked best
+/// first: in-page navigation/article lists, advertised RSS/Atom feeds, and the
+/// site's XML sitemap (fetching feeds and sitemaps through `downloader`).
+/// If `page_url` itself is a feed, raw XML in `page_html` is parsed directly;
+/// if a web view rendered the feed as HTML with no in-page candidates,
+/// `page_url` is fetched directly to parse the underlying feed. Pages that
+/// already yield in-page candidates are not re-downloaded.
 pub fn discover_toc(page_html: &str, page_url: &str, downloader: &dyn Downloader) -> Vec<TocCandidate> {
     let mut candidates = toc_candidates_in_page(page_html, page_url);
     let own_feed = match feed_candidate(page_html, page_url) {
@@ -187,8 +188,9 @@ impl Page {
         (address != self.own_address || !to_a_place).then_some(address)
     }
 
-    /// Returns the address a link points to when it is another page of this
-    /// site, which is the definition of a chapter.
+    /// Returns the address a link points to when it is a page of this site
+    /// (including the page itself, unless the link has a fragment), which is
+    /// the definition of a chapter.
     pub(crate) fn chapter_address(&self, href: &str) -> Option<String> {
         self.page_address(href).filter(|address| {
             Url::parse(address).is_ok_and(|target| host_without_www(&target) == host_without_www(&self.url))
@@ -213,7 +215,7 @@ struct Measure {
     text: usize,
     /// The part of `text` that is inside links.
     link_text: usize,
-    /// The number of links to other pages of the site.
+    /// The number of links to pages of this site (including this page itself, without a fragment).
     chapter_links: usize,
 }
 
@@ -316,8 +318,8 @@ fn measure(node: &NodeRef, page: &Page, clusters: &mut Vec<Cluster>) -> Measure 
     total
 }
 
-/// Keeps the links for which `address_of` returns an address, each address
-/// once. The kept sub-links of a dropped link move up to its position.
+/// Filters `urls` to entries for which `address_of` returns a unique `Some`
+/// URL; children of dropped entries are promoted to the parent's position.
 fn keep_links(
     urls: Vec<UrlDesc>,
     address_of: &impl Fn(&str) -> Option<String>,
@@ -339,18 +341,17 @@ fn keep_links(
     kept
 }
 
-/// Returns the links of a dense cluster with the nesting of the markup. They
-/// are read the same way as a container the user selects by hand.
+/// Extracts nested links from a dense link cluster using the same markup
+/// hierarchy logic as user-selected containers.
 fn nested_links(node: &NodeRef, page: &Page) -> Vec<UrlDesc> {
     let urls = sitemap_from_html_str(node.to_string().as_str(), page.url.as_str());
     keep_links(urls, &|href| page.chapter_address(href), &mut HashSet::new())
 }
 
-/// Returns the links in `html`, a part of the page at `page_url` that the
-/// user picked, nested as the markup nests them. The result is the web pages
-/// they point to, each once and without its fragment. Pages on any site are
-/// kept, because the user chose them. A link to an anchor in the page
-/// itself, or to anything that is not a web page, is dropped.
+/// Extracts deduplicated web page links from a user-selected HTML fragment
+/// (`html`) on `page_url`, preserving markup nesting and stripping URL
+/// fragments. Cross-site links are kept because the user explicitly selected
+/// them; in-page anchors and non-HTML files are omitted.
 pub fn links_in_html(html: &str, page_url: &str) -> Vec<UrlDesc> {
     let Some(page) = Page::new(page_url) else {
         return vec![];
@@ -490,10 +491,8 @@ fn label(cluster: &Cluster) -> String {
         "Sidebar"
     } else if naming.contains("nav") || naming.contains("menu") {
         "Navigation"
-    } else if cluster.source == TocSource::ArticleList {
-        "Article list"
     } else {
-        "Links in the page"
+        ""
     };
     place.to_string()
 }
@@ -615,12 +614,7 @@ fn feed_entries(xml: &str, feed_url: &str) -> Option<(String, Vec<UrlDesc>)> {
 
 fn feed_candidate(xml: &str, feed_url: &str) -> Option<TocCandidate> {
     let (title, urls) = feed_entries(xml, feed_url)?;
-    let label = if title.is_empty() {
-        "Feed".to_string()
-    } else {
-        format!("Feed: {}", title)
-    };
-    Some(TocCandidate::new(TocSource::Feed, label, urls)).filter(|candidate| candidate.url_count > 0)
+    Some(TocCandidate::new(TocSource::Feed, title, urls)).filter(|candidate| candidate.url_count > 0)
 }
 
 /// Returns the entries of the feed at `address`, when the address the user
@@ -686,18 +680,18 @@ fn read_sitemap_file(xml: &str) -> Option<SitemapFile> {
     })
 }
 
-/// Returns the site's sitemap, limited to the pages under the folder of
-/// `page_url`: for `https://site.com/docs/intro` that is everything under
-/// `/docs/`. A sitemap has no titles and no nesting, so the candidate is a
-/// flat list. The fetch fills in the titles.
+/// Discovers pages under `page_url`'s directory from the site's XML sitemap
+/// (for example, `https://site.com/docs/intro` matches URLs under `/docs/`).
+/// Sitemaps carry neither titles nor hierarchy, so this returns a flat list
+/// whose titles are populated during fetch.
 pub(crate) fn toc_candidate_from_sitemap_xml(page_url: &str, downloader: &dyn Downloader) -> Option<TocCandidate> {
     let page = Page::new(page_url)?;
     let robots = page.url.join("/robots.txt").ok()?;
     let robots = downloader
         .download_url_content_as_string(robots.as_str())
         .unwrap_or_default();
-    // No one chose the pages a sitemap lists, so the pages that robots.txt
-    // disallows are not offered.
+    // Sitemap entries were not chosen individually by the user, so omit URLs
+    // disallowed by `robots.txt`.
     let allowed = if downloader.courtesy().robots {
         Robots::parse(&robots)
     } else {
@@ -744,7 +738,7 @@ pub(crate) fn toc_candidate_from_sitemap_xml(page_url: &str, downloader: &dyn Do
             }
         }
     }
-    let label = format!("sitemap.xml: pages under {}", folder.path());
+    let label = folder.path().to_string();
     Some(TocCandidate::new(TocSource::SitemapXml, label, urls))
         .filter(|candidate| candidate.url_count as usize >= MIN_LINKS)
 }
@@ -756,7 +750,7 @@ mod tests {
     use rknit_api::contract::Result;
     use std::collections::HashMap;
 
-    /// Serves the pages a test lists, and nothing else.
+    /// Mock downloader serving only the URLs registered in a test map.
     struct SavedPages(HashMap<&'static str, &'static str>);
 
     impl Downloader for SavedPages {
@@ -947,7 +941,7 @@ mod tests {
         let candidates = toc_candidates_from_feeds(page, "https://site.com/blog/", &downloader);
 
         assert_eq!(candidates.len(), 2);
-        assert_eq!(candidates[0].label, "Feed: Site & Blog");
+        assert_eq!(candidates[0].label, "Site & Blog");
         assert_eq!(
             candidates[0].urls,
             vec![
@@ -957,11 +951,11 @@ mod tests {
         );
         // The address of a feed is a candidate by itself. The address of a page is not.
         let own = toc_candidate_from_feed_address("https://site.com/feed.xml", &downloader).unwrap();
-        assert_eq!(own.label, "Feed: Site & Blog");
+        assert_eq!(own.label, "Site & Blog");
         assert_eq!(own.url_count, 2);
         assert!(toc_candidate_from_feed_address("https://site.com/blog/", &downloader).is_none());
 
-        assert_eq!(candidates[1].label, "Feed: Atom title");
+        assert_eq!(candidates[1].label, "Atom title");
         assert_eq!(
             candidates[1].urls,
             vec![url("https://site.com/blog/entry", "Entry", vec![])]
@@ -996,7 +990,7 @@ mod tests {
 
         let candidate = toc_candidate_from_sitemap_xml("https://site.com/docs/intro", &downloader).unwrap();
 
-        assert_eq!(candidate.label, "sitemap.xml: pages under /docs/");
+        assert_eq!(candidate.label, "/docs/");
         assert_eq!(
             candidate.urls,
             vec![
@@ -1011,8 +1005,9 @@ mod tests {
         assert!(toc_candidate_from_sitemap_xml("https://site.com/docs/intro", &nothing).is_none());
     }
 
-    /// However a table of contents is found, it contains web pages, each once:
-    /// a link to an anchor in a page counts as that page, and a file is not a page.
+    /// Whether from a feed or a sitemap, a table of contents contains web
+    /// pages, each once: a link with a fragment counts as that page, and a
+    /// file is not a page.
     #[test]
     fn a_feed_and_a_sitemap_give_each_page_once_without_its_places_or_files() {
         let downloader = SavedPages(HashMap::from([
@@ -1074,7 +1069,7 @@ mod tests {
         let candidates = discover_toc(feed, "https://site.com/feed.xml", &nothing);
         assert_eq!(
             (candidates.len(), candidates[0].label.as_str(), candidates[0].url_count),
-            (1, "Feed: Blog", 2)
+            (1, "Blog", 2)
         );
     }
 }

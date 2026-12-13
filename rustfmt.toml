@@ -1,2 +1,2 @@
-# The maximum line width of the code.
+# Maximum line width for rustfmt.
 max_width = 120

@@ -1,6 +1,6 @@
-//! Links between sections, for a renderer that writes one file per section.
-//! A link to a page that the document contains points to that page's file,
-//! including the anchor. Links to pages outside the document are unchanged.
+//! Cross-section link resolution for multi-file renderers. Links targeting a
+//! page included in the document are rewritten to that section's local output
+//! file (preserving the anchor); external links remain unchanged.
 
 use crate::contract::{anchor_id, sections_in_order};
 use crate::ir::{Document, Section};
@@ -19,18 +19,16 @@ pub fn page_key(address: &str) -> String {
     }
 }
 
-/// The links between the sections of a document, for a renderer that writes
-/// one file per section. It records the file each page of the document is
-/// written to.
+/// Maps section source URLs in a [`Document`] to local output filenames for
+/// cross-section link rewriting.
 pub struct Links {
-    /// Maps each section's page to the section's display order and file
+    /// Maps each normalized source URL to `(display_order, output_filename)`.
     files: HashMap<String, (u16, String)>,
 }
 
-/// The destination of a link to a page of the document: the section's
-/// display order and file, and the anchor the link names. The anchor is
-/// cleaned like every other anchor. It is `None` when the link points to the
-/// page itself.
+/// Resolved internal link target within a document: section display order,
+/// output filename, and optional normalized anchor ID (`None` if targeting the
+/// top of the page).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
     pub order: u16,

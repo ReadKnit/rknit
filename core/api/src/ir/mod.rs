@@ -1,9 +1,8 @@
-//! The content IR. A source reads its input into it, the library stores it,
-//! and a renderer writes it out. It is plain, storable data: the content
-//! nodes and their attributes, with no behavior. It contains no HTML. Its
-//! content is typed blocks and inlines (`content`). Every section records
-//! where it was read from, so that anything a renderer produces from it can
-//! be attributed.
+//! Content intermediate representation (IR). Sources parse input into this
+//! representation, the library stores it, and renderers export from it. It
+//! consists solely of plain, serializable data—typed blocks and inlines
+//! (`content`) with no raw HTML—and preserves source attribution on every
+//! section so exported output can cite its origin.
 
 mod content;
 
@@ -11,8 +10,7 @@ pub use content::*;
 
 use serde::{Deserialize, Serialize};
 
-/// The details of a document as a whole: the values the user sets, or the
-/// values its source proposes.
+/// Document-level metadata supplied by the user or inferred from the source.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Details {
@@ -20,11 +18,11 @@ pub struct Details {
     pub author: String,
     pub publisher: String,
     pub description: String,
-    /// A language code such as "en", "nl" or "it"; empty when unknown
+    /// BCP 47 language code such as `"en"`, `"nl"`, or `"it"`; empty if unknown.
     pub lang_code: String,
 }
 
-/// A calendar date: when a document was created. All zeros when unknown.
+/// Calendar date recording when a document was created (all zeros if unknown).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Date {
     pub day: u8,
@@ -32,7 +30,7 @@ pub struct Date {
     pub year: u16,
 }
 
-/// The media type of an asset: the image types a document can contain.
+/// Image media types supported for embedded document assets.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum MimeType {
     PNG,
@@ -91,115 +89,110 @@ impl MimeType {
     }
 }
 
-/// A file that the content uses (an image), with its bytes. Content refers
-/// to it by its `path`, which is also where a renderer that writes files
-/// stores it.
+/// Embedded binary asset (typically an image) referenced from document content
+/// by its relative `path`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Asset {
-    /// A relative path with `/` between its folders: `Images/chart.png`
+    /// Forward-slash relative path, such as `Images/chart.png`.
     pub path: String,
     pub mime_type: MimeType,
-    /// The file's bytes, as received from the source
+    /// Raw file bytes as fetched from the source.
     #[serde(with = "serde_bytes")]
     pub data: Vec<u8>,
 }
 
-/// The origin of a section's content, used to cite it.
+/// Provenance metadata for a section, used for citations and credits.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Attribution {
-    /// The address of the page (or the file) it was read from; empty for
-    /// content that the engine generated
+    /// Source URL (or file path) the section was read from; empty for
+    /// engine-generated sections.
     #[serde(default)]
     pub source: String,
-    /// The author, as the source names them; empty when unknown
+    /// Author name reported by the source; empty if unknown.
     #[serde(default)]
     pub author: String,
-    /// The site or publication it appeared in; empty when unknown
+    /// Site or publication name; empty if unknown.
     #[serde(default)]
     pub site: String,
-    /// The publication date, as the source states it (ISO 8601 when the
-    /// source uses it); empty when unknown
+    /// Publication date as reported by the source (ISO 8601 when available);
+    /// empty if unknown.
     #[serde(default)]
     pub published: String,
-    /// A description of the content, as the source gives it; empty when unknown
+    /// Summary or description reported by the source; empty if unknown.
     #[serde(default)]
     pub description: String,
-    /// The language of the content, such as "en" or "pt-BR"; empty when unknown
+    /// Content language code (such as `"en"` or `"pt-BR"`); empty if unknown.
     #[serde(default)]
     pub language: String,
 }
 
-/// A part of a document with its own title: a chapter, and the sections
-/// under it. A block's anchors locate a position inside it, so
-/// `attribution.source` with an anchor cites that position.
+/// A titled section (chapter) and its nested subsections. Combining
+/// `attribution.source` with a block's anchor produces a direct citation URL.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Section {
     pub title: String,
     pub attribution: Attribution,
-    /// The section's own content, which comes before its sub-sections
+    /// Content blocks belonging directly to this section, before subsections.
     pub blocks: Vec<Block>,
-    /// The sub-sections, in reading order
+    /// Nested subsections in reading order.
     pub sections: Vec<Section>,
 }
 
-/// A page or an image that a read could not download, kept for a retry.
+/// Page or image that failed to download and is retained for later retry.
 ///
-/// - A page the user requested is kept whatever the cause of the failure. A
-///   retry may succeed after a timeout or a server error, and the page keeps
-///   its position in the document so that the user can see why it is
-///   missing.
-/// - An image is kept only when it failed with a transient error.
+/// - Requested pages are always recorded regardless of error kind, keeping an
+///   empty placeholder section in reading order so the user can see why the
+///   page failed and retry it.
+/// - Images are recorded only when they fail with a transient error.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Missing {
-    /// The address that failed: a page, which has an empty section as its
-    /// placeholder, or an image, which the content shows from the web in the
-    /// meantime
+    /// Failed URL (a page with an empty placeholder section, or a remote image
+    /// left linked to its web URL in the meantime).
     pub address: String,
     pub kind: MissingKind,
-    /// The reason for the most recent failure
+    /// Human-readable error message from the most recent attempt.
     pub reason: String,
 }
 
-/// The kind of item that a read could not download.
+/// Whether a [`Missing`] entry is a page or an image.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MissingKind {
-    /// A page, which has an empty section as its placeholder
+    /// A page represented by an empty placeholder section.
     Page,
-    /// An image, which the content shows from the web in the meantime
+    /// An image still pointing to its remote URL until downloaded.
     Image,
 }
 
-/// The data that a source reads and a renderer writes out: the nested
-/// sections in reading order, and the files their content uses. It is
-/// passed to a client unchanged (through serde) where a read and the
-/// library that stores it run separately, as in a browser's workers.
+/// Complete document representation produced by sources, stored by the library,
+/// and passed to renderers. Serializable via serde for crossing worker and
+/// process boundaries unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub details: Details,
-    /// Identifies this document among others, for formats that include an identifier
+    /// Unique document identifier used by formats that require one (such as EPUB).
     pub identifier: String,
-    /// When the document was created
+    /// Creation date of the document.
     pub date: Date,
-    /// In reading order
+    /// Top-level sections in reading order.
     pub sections: Vec<Section>,
-    /// The images that the content shows, each listed once
+    /// Deduplicated embedded image assets referenced by content blocks.
     pub assets: Vec<Asset>,
-    /// The items that are still to be read. A retry may fetch them
+    /// Failed pages and transient image failures retained for retry.
     pub missing: Vec<Missing>,
-    /// The sites of its pages that, when the pages were read, reserved them
-    /// from AI training or from text and data mining
+    /// Sites that declared AI training or text-and-data-mining reservations
+    /// when the document's pages were fetched.
     #[serde(default)]
     pub reserved: Vec<Reservation>,
 }
 
-/// A site's declaration that it reserves its pages from AI training or from
-/// text and data mining, as a read found it. A client shows it to the user
-/// before a document is sent to a model.
+/// Record of a site's opt-out from AI training or text and data mining found
+/// during a fetch. Clients can display this notice before exporting a document
+/// for AI or embedding workflows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reservation {
-    /// The site's host
+    /// Hostname of the site.
     pub site: String,
-    /// The site's file that declares the reservation: `robots.txt` or `tdmrep.json`
+    /// File declaring the reservation (`robots.txt` or `tdmrep.json`).
     pub file: String,
 }

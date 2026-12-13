@@ -85,9 +85,10 @@ fn epoch_ms_of(date: Date) -> i64 {
     days * 86_400_000
 }
 
-/// The `uid` of every block a section writes, in the order `build_tree` writes them, and the block
-/// each anchor points to. A list, quote or definition list writes no block of its own, so its
-/// anchor refers to the first block written inside it.
+/// Precomputes the deterministic `uid` for every Roam block a section emits (in
+/// `build_tree` order) and maps each anchor to its target block `uid`. Because
+/// lists, blockquotes, and definition lists do not emit wrapper blocks of their
+/// own, their anchors attach to the first emitted block inside them.
 struct UidPlan<'a> {
     doc_key: &'a str,
     file_key: &'a str,
@@ -127,8 +128,8 @@ impl UidPlan<'_> {
         }
     }
 
-    /// Records a block that is written unchanged. The pending anchors and the anchors inside it
-    /// point to it.
+    /// Records a block that produces its own Roam block. The pending anchors and the anchors inside
+    /// it point to that block.
     fn written(&mut self, content: &[Block]) {
         let uid = make_uid(self.doc_key, self.file_key, &format!("blk-{}", self.uids.len()));
         let mut ids = std::mem::take(&mut self.pending);
@@ -441,7 +442,7 @@ impl RendererPlugin for RoamJson {
         PluginMetadata {
             id: "roam".to_string(),
             name: "Roam Research (.roam.json)".to_string(),
-            description: "Import-ready graph JSON with nested heading blocks and ((uid)) refs. ReadKnit is not affiliated with Roam Research".to_string(),
+            description: "Import-ready graph JSON with nested heading blocks and ((uid)) references. ReadKnit is not affiliated with Roam Research.".to_string(),
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             approved_deps: vec![],

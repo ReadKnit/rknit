@@ -2117,7 +2117,7 @@ dependencies = [
 
 [[package]]
 name = "rknit"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "base64",
  "clap",
@@ -2135,7 +2135,7 @@ dependencies = [
 
 [[package]]
 name = "rknit-api"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "percent-encoding",
  "serde",
@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "rknit-core"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "rknit-api",
  "rknit-sources",
@@ -2159,7 +2159,7 @@ dependencies = [
 
 [[package]]
 name = "rknit-ffi"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "rknit-api",
  "rknit-core",
@@ -2171,14 +2171,14 @@ dependencies = [
 
 [[package]]
 name = "rknit-ffi-bindgen"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "uniffi",
 ]
 
 [[package]]
 name = "rknit-plugins"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "criterion",
  "htmlescape",
@@ -2199,7 +2199,7 @@ dependencies = [
 
 [[package]]
 name = "rknit-sources"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "html5ever",
  "js-sys",
@@ -2219,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "rknit-wasm"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "js-sys",
  "rknit-api",

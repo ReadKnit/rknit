@@ -1,5 +1,4 @@
-//! Progress reporting: how a read reports its progress so that the user can
-//! follow it.
+//! Progress reporting and cancellation hooks for document fetches.
 
 use crate::contract::{Error, ErrorCode, Result};
 use crate::ir::Document;
@@ -24,47 +23,42 @@ impl Download<'_> {
     }
 }
 
-/// Receives the progress of a read and controls it. The read reports each
-/// download that finishes or fails and how many downloads are coming, and
-/// asks the tracker whether to stop.
+/// Receives download progress events and controls cancellation and failure
+/// handling during a fetch.
 pub trait ProgressTracker: Sync + Send {
-    /// Called when a page or an image has been downloaded.
+    /// Called after a page or image finishes downloading.
     fn did_download(&self, download: Download);
-    /// Called when a download fails. Returns `Ok` to let the read continue
-    /// without the failed item, or `Err` to stop the read.
+    /// Called when a download fails. Return `Ok(())` to skip the failed item
+    /// and continue, or `Err(error)` to abort the fetch.
     fn did_fail(&self, download: Download, error: Error) -> Result<()>;
 
-    /// Called with the number of pages the read is about to download. A read
-    /// announces each batch of pages or images before it starts, so the
-    /// counts add up to everything the read downloads: its pages, the images
-    /// they show, then the pages they link to and their images when those
-    /// links are followed.
+    /// Announces the number of pages about to be downloaded in the next batch.
+    /// Batch counts sum to the total number of pages fetched (requested pages
+    /// plus any followed internal links).
     fn will_download_pages(&self, count: u16);
-    /// Like `will_download_pages`, for images.
+    /// Announces the number of images about to be downloaded in the next batch.
     fn will_download_images(&self, count: u16);
 
-    /// Returns whether the read must stop now, for example because the user
-    /// cancelled it. The read calls this before each download starts (a
-    /// download in progress finishes first) and before it stores what it
-    /// read. A read that is told to stop fails with `Error::cancelled` and
-    /// stores nothing.
+    /// Returns `true` if the fetch should stop (for example, because the user
+    /// cancelled it). Checked before starting each download and before storing
+    /// the document; in-flight downloads finish before failing with
+    /// [`Error::cancelled`].
     fn is_cancelled(&self) -> bool {
         false
     }
 
-    /// Offers the document as read so far, for a tracker that lets the user
-    /// read it while the read continues. `so_far` builds that document: the
-    /// pages already read are in their positions, and the pages not read yet
-    /// are empty sections listed as missing.
+    /// Offers a snapshot of the document built from pages downloaded so far so
+    /// clients can preview or read early chapters while remaining pages download.
+    /// Unread pages appear as empty placeholder sections listed in `missing`.
     ///
-    /// A read calls this as the requested pages arrive, starting when the
-    /// first readable page has arrived, because the first page determines
-    /// the document's details. The tracker calls `so_far` when it wants, as
-    /// rarely as it likes. No document is built unless the tracker calls it.
+    /// Called as requested pages arrive, starting once the first readable page
+    /// has arrived (because that page supplies the document's metadata).
+    /// Call `so_far()` only when a snapshot is needed; no document is built
+    /// unless invoked.
     fn read_so_far(&self, _so_far: &dyn Fn() -> Document) {}
 }
 
-/// A tracker that reports nothing and stops the read at the first failure.
+/// No-op tracker that ignores progress and aborts on the first failure.
 pub struct NullTracker;
 
 impl ProgressTracker for NullTracker {
@@ -76,16 +70,16 @@ impl ProgressTracker for NullTracker {
     fn will_download_images(&self, _count: u16) {}
 }
 
-/// The number of downloads of one kind that a read has finished (`done`,
-/// which includes the failed ones) out of those it has announced (`coming`).
+/// Completed and announced download counts for one asset kind (`done` includes
+/// failed downloads; `coming` is the total announced so far).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct Count {
     pub done: u32,
     pub coming: u32,
 }
 
-/// A page or an image that a read could not download, and the reason. `code`
-/// indicates whether a retry may help.
+/// A page or image download failure. `code` indicates whether retrying may
+/// succeed.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Failure {
     pub url: String,
@@ -95,47 +89,45 @@ pub struct Failure {
     pub code: ErrorCode,
 }
 
-/// The progress of a read. A read announces its images after its pages have
-/// arrived, so the `coming` counts grow during the read.
+/// Cumulative fetch progress. Images are announced after pages finish
+/// downloading, so `coming` grows as a fetch progresses.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Progress {
     pub pages: Count,
     pub images: Count,
-    /// Every download that failed, in the order the read reported them
+    /// Download failures in the order they were reported.
     pub failures: Vec<Failure>,
 }
 
 impl Progress {
-    /// Returns the number of finished downloads, of both kinds.
+    /// Returns the total number of completed downloads (pages and images).
     pub fn done(&self) -> u32 {
         self.pages.done + self.images.done
     }
 
-    /// Returns the number of downloads the read has announced, of both kinds.
+    /// Returns the total number of announced downloads (pages and images).
     pub fn coming(&self) -> u32 {
         self.pages.coming + self.images.coming
     }
 }
 
-/// A tracker for a client that shows the progress of a read and the items it
-/// could not download. It keeps the read's `Progress` and calls `told` each
-/// time a download finishes, with the failure if the download failed. It
-/// lets the read continue past each failure, or stops the read at the first
-/// failure when `strict` is set.
+/// Progress tracker for clients displaying fetch progress and failures.
+/// Maintains a running [`Progress`] snapshot and invokes `told` after each
+/// completed download (with the [`Failure`] if it failed). Continues past
+/// failures unless `strict` is `true`, in which case the first failure aborts
+/// the fetch.
 pub struct Following {
     strict: bool,
     progress: Mutex<Progress>,
     told: Box<Told>,
 }
 
-/// The callback a `Following` notifies its client through. It receives the
-/// read's progress, and the failure if the download that just finished
-/// failed.
+/// Callback invoked by [`Following`] after each download completes.
 type Told = dyn Fn(&Progress, Option<&Failure>) + Send + Sync;
 
 impl Following {
-    /// Creates a tracker that calls `told` for each download. When `strict`
-    /// is set, the read stops at the first download that fails.
+    /// Creates a tracker that invokes `told` after each download. When
+    /// `strict` is `true`, the first download failure stops the fetch.
     pub fn new(strict: bool, told: impl Fn(&Progress, Option<&Failure>) + Send + Sync + 'static) -> Following {
         Following {
             strict,
@@ -144,8 +136,7 @@ impl Following {
         }
     }
 
-    /// Returns the read's current progress, or its final progress once the
-    /// read is over.
+    /// Returns the current fetch progress (or final progress once complete).
     pub fn progress(&self) -> Progress {
         self.so_far().clone()
     }

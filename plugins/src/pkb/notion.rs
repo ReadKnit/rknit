@@ -3,7 +3,7 @@
 //! Packages a book into Notion's native nested subpage folder hierarchy
 //! (`<Book>.md`, `<Book>/<NN> <Chapter>.md`, `<Book>/<NN> <Chapter>/<MM> <Sub>.md`),
 //! includes a `Chapters.csv` database index, writes depth-accurate relative
-//! links to `Images/*` and sibling pages without raw `<a id>` HTML tags, and
+//! links to `Images/*` and other pages without raw `<a id>` HTML tags, and
 //! formats formulas with Notion's `$$tex$$` KaTeX delimiters.
 
 use crate::markdown::{escape_text, link_destination, Markdown};
@@ -29,7 +29,7 @@ fn csv_escape(field: &str) -> String {
     }
 }
 
-/// Computes a POSIX relative path from directory of `from_file` to `to_path`.
+/// Computes a POSIX relative path from the directory of `from_file` to `to_path`.
 fn relative_path(from_file: &str, to_path: &str) -> String {
     let from_dir: Vec<&str> = from_file
         .split('/')
@@ -108,8 +108,9 @@ fn render_notion_markdown(blocks: &[Block], current_file: &str, assets_prefix: &
     // Empty `linked_anchors` suppresses raw `<a id="..."></a>` tags that Notion prints literally
     let no_anchors = HashSet::new();
     let mut md = Markdown {
-        // A link to a page of the book points to that page, because Notion does not follow an
-        // anchor into another page. Any other link is unchanged.
+        // A link to another page of the book points to that page, because Notion does not follow an
+        // anchor into another page. A link to an anchor on the current page keeps its `#id`, and
+        // any other link is unchanged.
         href: &|href| match links.target(href) {
             None => href.to_string(),
             Some(Target { file, id: Some(id), .. }) if file == current_file => format!("#{}", id),
@@ -130,7 +131,7 @@ impl RendererPlugin for NotionZip {
         PluginMetadata {
             id: "notion".to_string(),
             name: "Notion Import (.notion.zip)".to_string(),
-            description: "Nested subpage folders, Chapters.csv database, and $$tex$$ equations. ReadKnit is not affiliated with Notion".to_string(),
+            description: "Nested subpage folders, Chapters.csv database, and $$tex$$ equations. ReadKnit is not affiliated with Notion.".to_string(),
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             approved_deps: vec![],
