@@ -40,7 +40,7 @@ Command output is printed to `stdout` (pass `--json` for structured JSON), and f
 
 ## Library Path
 
-`rknit` uses `--library FILE` if provided, then the `READKNIT_LIBRARY` environment variable, and otherwise defaults to the Mac app's library so the CLI and Mac app share the same books.
+`rknit` uses `--library FILE` if provided, then the `READKNIT_LIBRARY` environment variable, and otherwise `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`.
 
 ## MCP Server (`rknit mcp`)
 

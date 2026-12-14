@@ -34,7 +34,7 @@ use std::sync::Arc;
 #[derive(Parser)]
 #[command(name = "rknit", version)]
 struct Cli {
-    /// Path to the library file [default: READKNIT_LIBRARY, or the Mac app's default library]
+    /// Path to the library file [default: READKNIT_LIBRARY, or $HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite]
     #[arg(long, global = true, value_name = "FILE")]
     library: Option<String>,
     /// Debug builds only: ignore site robots.txt rules when fetching

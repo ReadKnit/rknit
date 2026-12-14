@@ -9,7 +9,7 @@ SQLite library storage, full-text search, and export coordinator for the ReadKni
   - **Read:** `documents`, `summary`, `outline`, `section`, `document`
   - **Search:** `search` (FTS5 trigram full-text search with ranked excerpts)
   - **Modify:** `update_details`, `delete_document`
-  - **Shared path:** `Library::shared_path` (`READKNIT_LIBRARY`, or the default Mac app library path)
+  - **Shared path:** `Library::shared_path` (`READKNIT_LIBRARY`, or `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`)
 - **Export:** `export` (single plugin, auto-zipping multi-file outputs) and `export_together` (bundles multiple plugins into one `.zip` archive).
 
 ## License

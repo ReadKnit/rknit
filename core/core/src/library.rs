@@ -338,8 +338,8 @@ fn section_of(row: &Row, first: usize) -> Result<Section> {
 }
 
 impl Library {
-    /// Returns the default shared library path: `READKNIT_LIBRARY` if set and
-    /// non-empty, otherwise the Mac app's default library file.
+    /// Returns the library path: `READKNIT_LIBRARY` if set and non-empty,
+    /// otherwise `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`.
     pub fn shared_path() -> Result<String> {
         if let Some(named) = std::env::var("READKNIT_LIBRARY").ok().filter(|named| !named.is_empty()) {
             return Ok(named);

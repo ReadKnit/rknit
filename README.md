@@ -25,7 +25,7 @@ cargo install rknit
 
 ## Quick Start
 
-Books are stored in a single SQLite library file. Set `--library` or `READKNIT_LIBRARY` to choose a library path (if unset, `rknit` shares the Mac app's default library):
+Books are stored in a single SQLite library file. Set `--library` or `READKNIT_LIBRARY` to choose it. When neither is set, the file is `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`:
 
 ```bash
 export READKNIT_LIBRARY=~/books.sqlite
@@ -50,7 +50,7 @@ Only fetch content you are permitted to read and use.
 | `rknit` | this repository | CLI, MCP server (`rknit mcp`), and Chrome native messaging host (`rknit browser-host`) |
 | Chrome extension | [ReadKnit/chrome-extension](https://github.com/ReadKnit/chrome-extension) | The engine in WebAssembly, using your browser session |
 
-The command uses the same default library as the ReadKnit Mac app when `--library` and `READKNIT_LIBRARY` are unset. The Chrome extension keeps its own library unless you connect it with `rknit share`.
+When `--library` and `READKNIT_LIBRARY` are unset, the command uses `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`. The Chrome extension keeps its own library unless you connect it with `rknit share`.
 
 ## Build from Source
 
