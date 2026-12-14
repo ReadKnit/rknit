@@ -10,7 +10,7 @@ All FFI calls block synchronously; invoke them off the main thread.
 
 ## Build and Test
 
-Run `scripts/build_xcframework.sh` from the workspace root to generate `ReadKnit.swift` and `ReadKnitFFI.xcframework` in `dist/` (consumed by [ReadKnit/swift](https://github.com/ReadKnit/swift)).
+Run `scripts/build_xcframework.sh` from the workspace root to generate `ReadKnit.swift` and `ReadKnitFFI.xcframework` in `dist/`.
 
 ```bash
 cargo test -p rknit-ffi

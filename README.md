@@ -45,16 +45,12 @@ Only fetch content you are permitted to read and use.
 
 ## Clients
 
-Every ReadKnit client runs on this engine:
-
-| Client | Repository | Description |
+| Client | Where | Description |
 | --- | --- | --- |
-| `rknit` | [rknit](rknit) (this repo) | CLI tool, MCP server (`rknit mcp`), and Chrome native messaging host (`rknit browser-host`) |
-| Chrome extension | [ReadKnit/chrome-extension](https://github.com/ReadKnit/chrome-extension) | Browser extension running the engine in WebAssembly with your browser session |
-| Mac app | [ReadKnit/swiftui](https://github.com/ReadKnit/swiftui) | macOS app with library, New Book picker, and menu bar quick fetch |
-| Swift package | [ReadKnit/swift](https://github.com/ReadKnit/swift) | Swift bindings for embedding the engine in Apple apps |
+| `rknit` | this repository | CLI, MCP server (`rknit mcp`), and Chrome native messaging host (`rknit browser-host`) |
+| Chrome extension | [ReadKnit/chrome-extension](https://github.com/ReadKnit/chrome-extension) | The engine in WebAssembly, using your browser session |
 
-`rknit` and the Mac app share the same default library. The Chrome extension keeps its own browser library unless connected to a local library via `rknit share`.
+The command uses the same default library as the ReadKnit Mac app when `--library` and `READKNIT_LIBRARY` are unset. The Chrome extension keeps its own library unless you connect it with `rknit share`.
 
 ## Build from Source
 
