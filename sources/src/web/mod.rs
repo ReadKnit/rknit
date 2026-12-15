@@ -18,6 +18,8 @@ pub mod robots;
 pub mod sitemap;
 pub mod toc_discovery;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use network::check_http_response;
 pub use origin::Origin;
 pub use retry::Retries;
 use retry::Retrying;
@@ -59,9 +61,16 @@ pub trait Downloader: Send + Sync {
             .map(|html| (html, url.to_owned()))
     }
 
-    /// Reports whether `url` resolves to an HTML page. Called before downloading
-    /// a page; downloaders that load pages directly (such as a web view with a
-    /// user session) can leave the default `true` implementation.
+    /// Downloads a chapter for extraction. HTTP downloaders can check the
+    /// content type on GET. Discovery also accepts XML, so uses download_page.
+    fn download_html(&self, url: &str) -> Result<String> {
+        if !self.is_html_url(url)? {
+            return Err(Error::new(format!("{url} is not a web page")));
+        }
+        self.download_page(url).map(|(html, _)| html)
+    }
+
+    /// Optional preflight for downloaders that check the page type separately.
     fn is_html_url(&self, _url: &str) -> Result<bool> {
         Ok(true)
     }
@@ -120,6 +129,10 @@ impl Downloader for DefaultDownloader {
 
     fn download_page(&self, url: &str) -> Result<(String, String)> {
         network::download_page(url)
+    }
+
+    fn download_html(&self, url: &str) -> Result<String> {
+        network::download_html(url)
     }
 
     fn is_html_url(&self, url: &str) -> Result<bool> {
@@ -697,10 +710,7 @@ impl<'a> Fetch<'a> {
 /// along with outbound same-site links. Returns an error if the URL is not an
 /// HTML page or yields no readable content.
 fn read_page(url_desc: &UrlDesc, downloader: &dyn Downloader) -> Result<ReadPage> {
-    if !downloader.is_html_url(url_desc.url.as_str())? {
-        return Err(Error::new(format!("{} is not a web page", url_desc.url)));
-    }
-    let (html, _) = downloader.download_page(&url_desc.url)?;
+    let html = downloader.download_html(&url_desc.url)?;
     let page = readability::readable_page(html.as_str(), url_desc);
     let blocks = page
         .content

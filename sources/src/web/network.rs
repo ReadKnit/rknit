@@ -3,7 +3,7 @@
 //! states whether a retry may help.
 
 use reqwest::blocking::{Client, RequestBuilder, Response};
-use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
+use reqwest::header::CONTENT_TYPE;
 use rknit_api::contract::{Error, ErrorCode, Result};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -77,20 +77,40 @@ fn send(request: RequestBuilder, url: &str, on_status: &str, unanswered: &str) -
             sending_error_code(&e),
         )
     })?;
-    let status = response.status();
-    if !status.is_success() {
-        let retry_after = response
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|wait| wait.to_str().ok())
-            .and_then(retry_after);
-        return Err(Error::of_http_status(
-            format!("HTTP {} while {} {}", status.as_str(), on_status, url),
-            status.as_u16(),
-            retry_after,
-        ));
-    }
+    check_http_response(response.status().as_u16(), on_status, url, |name| {
+        response.headers().get(name)?.to_str().ok()
+    })?;
     Ok(response)
+}
+
+/// Apply the same status and retry policy to direct requests and browser
+/// navigations. A verification page can use 429 or even a successful status.
+/// A normal 429 without a challenge marker still gets the usual backoff.
+pub fn check_http_response<'a>(
+    status: u16,
+    operation: &str,
+    url: &str,
+    header: impl Fn(&str) -> Option<&'a str>,
+) -> Result<()> {
+    let challenge = ["cf-mitigated", "x-vercel-mitigated"]
+        .iter()
+        .any(|name| header(name).is_some_and(|v| v.trim().eq_ignore_ascii_case("challenge")));
+    if (200..300).contains(&status) && !challenge {
+        return Ok(());
+    }
+    let mut error = Error::of_http_status(
+        format!("HTTP {status} while {operation} {url}"),
+        status,
+        header("retry-after").and_then(retry_after),
+    );
+    if challenge {
+        error.code = ErrorCode::Unspecified;
+        error.refused = true;
+        error.cause.push_str(
+            ". This site requires browser verification. Open the page in Chrome and use the ReadKnit extension after verification.",
+        );
+    }
+    Err(error)
 }
 
 /// Returns the error for a download of `url` that stopped partway because
@@ -118,21 +138,59 @@ pub fn download_page(url: &str) -> Result<(String, String)> {
     Ok((html, address))
 }
 
+/// Check the same response we read. A separate HEAD can be rejected by
+/// sites that serve GET, and costs an extra request for every chapter.
+pub fn download_html(url: &str) -> Result<String> {
+    let response = send(client().get(url), url, "getting content of", "downloading content of")?;
+    if !is_html(&response) {
+        return Err(Error::new(format!("{url} is not a web page")));
+    }
+    response.text().map_err(|e| cut_short(url, e))
+}
+
 /// Returns whether `url` is a web page, based on the content type its
 /// server returns for a HEAD request, after following redirects.
 pub fn is_html_url(url: &str) -> Result<bool> {
     let asked = "checking the content type of";
     let response = send(client().head(url), url, asked, asked)?;
-    Ok(response
+    Ok(is_html(&response))
+}
+
+fn is_html(response: &Response) -> bool {
+    response
         .headers()
         .get(CONTENT_TYPE)
         .and_then(|content_type| content_type.to_str().ok())
-        .is_some_and(|content_type| content_type.contains("html")))
+        .is_some_and(|content_type| content_type.to_ascii_lowercase().contains("html"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verification_is_not_retried_or_mistaken_for_an_article() {
+        for (status, marker) in [
+            (403, "cf-mitigated"),
+            (429, "x-vercel-mitigated"),
+            (200, "cf-mitigated"),
+        ] {
+            let error = check_http_response(status, "reading", "https://example.com", |name| {
+                (name == marker).then_some("challenge")
+            })
+            .unwrap_err();
+            assert!(error.cause.contains("browser verification"));
+            assert!(error.refused);
+            assert!(!error.is_transient());
+        }
+        let limited = check_http_response(429, "reading", "https://example.com", |name| {
+            (name == "retry-after").then_some("7")
+        })
+        .unwrap_err();
+        assert!(limited.is_transient());
+        assert_eq!(limited.retry_after, Some(Duration::from_secs(7)));
+        assert!(!limited.cause.contains("verification"));
+    }
 
     #[test]
     fn a_retry_after_is_a_number_of_seconds_or_a_date() {
