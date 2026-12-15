@@ -40,7 +40,9 @@ rknit export 1 --epub rust-book.epub
 
 For a book with a scripted sidebar, try the book's home page or a chapter. Discovery reads inline links, HTML fallbacks in `<noscript>`, same-origin contents frames and links marked `rel="contents"` or `rel="toc"`, feeds, and sitemaps. If a site requires JavaScript, open the page in [ReadKnit for Chrome](https://github.com/ReadKnit/chrome-extension) or try the experimental `render-probe` feature on macOS or Linux.
 
-Build from source with `cargo build -p rknit --features render-probe` to enable `toc --render` and `fetch --render`. Both use an installed Chrome or Chromium in a temporary profile. Set `READKNIT_BROWSER` to its absolute executable path if discovery fails. This experiment waits one second after each page loads and can miss later changes. `retry`, `refetch` and MCP still use direct HTTP.
+Build from source with `cargo build -p rknit --features render-probe` to enable `toc --render` and `fetch --render`. Both use an installed Chrome or Chromium in a temporary profile. Set `READKNIT_BROWSER` to its absolute executable path if discovery fails. `fetch --render --jobs 2` allows two chapter tabs at once. The default is four. Each tab waits one second after load and can miss later changes. `retry`, `refetch` and MCP still use direct HTTP.
+
+If a site requires verification in your existing browser session, use the Chrome extension and share the resulting book through Settings → MCP. The CLI reports recognized verification challenges without automatically retrying them, including those that use HTTP 429. Ordinary HTTP 429 responses still follow the retry policy during a fetch.
 
 Command output is printed to `stdout` (pass `--json` for structured JSON), and fetch progress is printed to `stderr`. Fetches continue past individual page errors unless `--strict` is set.
 

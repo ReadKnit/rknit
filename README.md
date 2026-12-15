@@ -88,7 +88,13 @@ To try a site directly, use `target/debug/rknit toc --render URL` or `target/deb
 
 This experiment launches an installed Chrome or Chromium with a temporary profile. It checks `PATH` and, on macOS, `/Applications`. Set `READKNIT_BROWSER` to the full executable path to override discovery. The CLI never downloads a browser or uses your usual sign-ins.
 
-The probe renders one page at a time and waits one second after load. Slower pages may still be incomplete. Images, feeds, sitemaps, retries via `retry`, `refetch` and MCP still use direct HTTP. The book does not record the rendering option.
+The probe uses one browser per command. `fetch --render` opens up to four chapter tabs at once by default. Use `--jobs N` to change the limit or `--jobs 1` to fetch sequentially. Each tab waits one second after loading, so slower pages may still be incomplete. Images, feeds, sitemaps, `retry`, `refetch` and MCP still use direct HTTP. The book does not record the rendering option.
+
+### If a site asks for browser verification
+
+Some sites respond with a verification page even when the URL opens normally in your browser. The CLI reports recognized challenges separately from ordinary HTTP 403 and 429 errors. It skips automatic retries for these challenges. Regular rate limits still follow the retry policy, including `Retry-After`.
+
+If you can view the page in your usual Chrome session, fetch it with [ReadKnit for Chrome](https://github.com/ReadKnit/chrome-extension). Use **Settings → MCP** in the extension to share your library with the CLI. Then run `rknit list` to find the book and use `read` or `export` without downloading the pages again. Sharing moves browser books into the selected local library.
 
 <details>
 <summary>Workspace crates</summary>
