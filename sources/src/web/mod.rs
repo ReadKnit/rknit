@@ -700,7 +700,7 @@ fn read_page(url_desc: &UrlDesc, downloader: &dyn Downloader) -> Result<ReadPage
     if !downloader.is_html_url(url_desc.url.as_str())? {
         return Err(Error::new(format!("{} is not a web page", url_desc.url)));
     }
-    let html = downloader.download_url_content_as_string(url_desc.url.as_str())?;
+    let (html, _) = downloader.download_page(&url_desc.url)?;
     let page = readability::readable_page(html.as_str(), url_desc);
     let blocks = page
         .content

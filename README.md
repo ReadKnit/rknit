@@ -75,6 +75,21 @@ Install locally with `cargo install --path rknit`. Run the offline test suite (E
 cargo test
 ```
 
+### Try JavaScript rendering
+
+The optional `render-probe` feature adds `--render` to `toc` and `fetch`. From the repository root, build the CLI and run the local Python 3 demo. It compares direct HTTP with rendered pages using a temporary library and a three-chapter book whose navigation and text appear after page load.
+
+```bash
+cargo build -p rknit --features render-probe
+python3 scripts/try_render.py target/debug/rknit
+```
+
+To try a site directly, use `target/debug/rknit toc --render URL` or `target/debug/rknit fetch --render URL`. Pass `--render` to both commands when fetching a numbered table of contents. Without the flag the CLI uses direct HTTP.
+
+This experiment launches an installed Chrome or Chromium with a temporary profile. It checks `PATH` and, on macOS, `/Applications`. Set `READKNIT_BROWSER` to the full executable path to override discovery. The CLI never downloads a browser or uses your usual sign-ins.
+
+The probe renders one page at a time and waits one second after load. Slower pages may still be incomplete. Images, feeds, sitemaps, retries via `retry`, `refetch` and MCP still use direct HTTP. The book does not record the rendering option.
+
 <details>
 <summary>Workspace crates</summary>
 

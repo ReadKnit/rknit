@@ -6,6 +6,8 @@
 
 mod browser;
 mod mcp;
+#[cfg(all(unix, feature = "render-probe"))]
+mod render_probe;
 #[cfg(test)]
 mod tests;
 
@@ -101,6 +103,10 @@ enum Command {
     /// List candidate tables of contents found on a page (numbered from 1)
     Toc {
         url: String,
+        /// Experimentally render pages in a temporary Chrome or Chromium profile
+        #[cfg(all(unix, feature = "render-probe"))]
+        #[arg(long)]
+        render: bool,
         /// Include the nested list of pages in each table of contents
         #[arg(long)]
         pages: bool,
@@ -200,6 +206,10 @@ enum Command {
 
 #[derive(Args)]
 struct Fetch {
+    /// Experimentally render pages in a temporary Chrome or Chromium profile
+    #[cfg(all(unix, feature = "render-probe"))]
+    #[arg(long)]
+    render: bool,
     /// Page URLs to fetch in order (or, with --toc, the single page containing
     /// the table of contents)
     #[arg(required = true, value_name = "URL")]
@@ -397,6 +407,13 @@ fn main() -> ExitCode {
 /// Runs one command. Downloads go through `downloader` and the result is
 /// written to `out`.
 fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result<()> {
+    #[cfg(all(unix, feature = "render-probe"))]
+    let downloader: Arc<dyn Downloader> = match &cli.command {
+        Command::Toc { render: true, .. } | Command::Fetch(Fetch { render: true, .. }) => {
+            Arc::new(render_probe::Rendered::start(downloader)?)
+        }
+        _ => downloader,
+    };
     #[cfg(debug_assertions)]
     let downloader: Arc<dyn Downloader> = Arc::new(Debugging {
         inner: downloader,
@@ -413,7 +430,7 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
     };
     let open = || Library::open(&library_path()?);
     match command {
-        Command::Toc { url, pages, json } => {
+        Command::Toc { url, pages, json, .. } => {
             let candidates = discover_toc_at(&url, downloader.as_ref())?;
             if json {
                 writeln!(out, "{:#}", json!(candidates))?;
