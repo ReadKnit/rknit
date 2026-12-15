@@ -17,7 +17,7 @@ This repository contains the core Rust engine crates and the `rknit` CLI / MCP s
 
 ## Install
 
-Install `rknit` with Cargo (requires a current stable Rust toolchain via [rustup](https://rustup.rs) and a C compiler for SQLite—Xcode Command Line Tools on macOS or `build-essential` on Debian/Ubuntu):
+The CLI and MCP server support macOS and Linux. Install stable Rust with [rustup](https://rustup.rs) and a C compiler for SQLite (Xcode Command Line Tools on macOS or `build-essential` on Debian/Ubuntu). Then run:
 
 ```bash
 cargo install rknit
@@ -25,7 +25,14 @@ cargo install rknit
 
 ## Quick Start
 
-Books are stored in a single SQLite library file. Set `--library` or `READKNIT_LIBRARY` to choose it. When neither is set, the file is `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`:
+Books are stored in a single SQLite library file. `--library FILE` takes precedence over `READKNIT_LIBRARY`. Without either override, the location depends on your system.
+
+| System | Library file |
+| --- | --- |
+| macOS | `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite` |
+| Linux | `$XDG_DATA_HOME/readknit/library.sqlite`, normally `$HOME/.local/share/readknit/library.sqlite` |
+
+On Linux, an existing library at the old macOS-style path still takes precedence. No books are moved. To use a different file for the examples below, set the environment variable first.
 
 ```bash
 export READKNIT_LIBRARY=~/books.sqlite
@@ -52,7 +59,7 @@ Only fetch content you are permitted to read and use.
 | `rknit` | this repository | CLI, MCP server (`rknit mcp`), and Chrome native messaging host (`rknit browser-host`) |
 | Chrome extension | [ReadKnit/chrome-extension](https://github.com/ReadKnit/chrome-extension) | The engine in WebAssembly, using your browser session |
 
-When `--library` and `READKNIT_LIBRARY` are unset, the command uses `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`. The Chrome extension keeps its own library unless you connect it with `rknit share`.
+The CLI and MCP server use the same library selection rules. The Chrome extension keeps its own library unless you connect it with `rknit share` and enable sharing in Settings → MCP. Run `rknit share` again if you change the library file.
 
 ## Build from Source
 

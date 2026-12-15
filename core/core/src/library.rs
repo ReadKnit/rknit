@@ -337,21 +337,39 @@ fn section_of(row: &Row, first: usize) -> Result<Section> {
     })
 }
 
+/// Older versions used the macOS location on Linux too. Keep opening that
+/// file when it exists, including when a browser host already points at it.
+fn default_library_path(os: &str, home: Option<&str>, data_home: Option<&str>) -> Result<String> {
+    let home = home.filter(|path| !path.is_empty()).map(Path::new);
+    let missing = || Error::new("HOME is not set. Set READKNIT_LIBRARY to the library file.");
+    if let Some(home) = home {
+        let original = home.join("Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite");
+        if os != "linux" || original.try_exists()? {
+            return Ok(original.display().to_string());
+        }
+    }
+    if os != "linux" {
+        return Err(missing());
+    }
+    let data = match data_home.map(Path::new).filter(|path| path.is_absolute()) {
+        Some(path) => path.to_owned(),
+        None => home.ok_or_else(missing)?.join(".local/share"),
+    };
+    Ok(data.join("readknit/library.sqlite").display().to_string())
+}
+
 impl Library {
-    /// Returns the library path: `READKNIT_LIBRARY` if set and non-empty,
-    /// otherwise `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`.
+    /// Returns the nonempty `READKNIT_LIBRARY` override or the platform's
+    /// library path. New Linux libraries use the XDG data directory.
     pub fn shared_path() -> Result<String> {
         if let Some(named) = std::env::var("READKNIT_LIBRARY").ok().filter(|named| !named.is_empty()) {
             return Ok(named);
         }
-        std::env::var("HOME")
-            .map(|home| {
-                format!(
-                    "{}/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite",
-                    home
-                )
-            })
-            .map_err(|_| Error::new("HOME is not set; specify the library path explicitly"))
+        default_library_path(
+            std::env::consts::OS,
+            std::env::var("HOME").ok().as_deref(),
+            std::env::var("XDG_DATA_HOME").ok().as_deref(),
+        )
     }
 
     /// Opens the SQLite library at `path`, creating parent directories and
@@ -706,6 +724,37 @@ mod tests {
     use super::*;
     use rknit_api::contract::{plain_text, NullTracker};
     use rknit_api::ir::{Block, ImageSource, Inline};
+
+    #[test]
+    fn linux_uses_xdg_for_new_libraries_and_keeps_existing_libraries_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_str();
+        let data = dir.path().join("my data");
+        let linux = |base| default_library_path("linux", home, base).unwrap();
+        for base in [None, Some(""), Some("relative")] {
+            assert_eq!(
+                Path::new(&linux(base)),
+                dir.path().join(".local/share/readknit/library.sqlite")
+            );
+        }
+        assert_eq!(Path::new(&linux(data.to_str())), data.join("readknit/library.sqlite"));
+        assert_eq!(
+            default_library_path("linux", None, data.to_str()).unwrap(),
+            linux(data.to_str())
+        );
+        assert!(default_library_path("linux", None, None).is_err());
+
+        let original = default_library_path("macos", home, data.to_str()).unwrap();
+        assert_eq!(
+            Path::new(&original),
+            dir.path()
+                .join("Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite")
+        );
+        Library::open(&linux(data.to_str())).unwrap();
+        Library::open(&original).unwrap();
+        assert_eq!(linux(data.to_str()), original);
+        assert_eq!(linux(None), original);
+    }
 
     /// A source that reads nothing, like a fetch in which every page failed.
     struct NothingRead;

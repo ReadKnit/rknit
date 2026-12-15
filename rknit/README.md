@@ -4,6 +4,8 @@
 
 ## Install
 
+On macOS or Linux, install stable Rust and a C compiler, then run:
+
 ```bash
 cargo install rknit
 ```
@@ -42,7 +44,12 @@ Command output is printed to `stdout` (pass `--json` for structured JSON), and f
 
 ## Library Path
 
-`rknit` uses `--library FILE` if provided, then the `READKNIT_LIBRARY` environment variable, and otherwise `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`.
+`rknit` uses `--library FILE` first, then a nonempty `READKNIT_LIBRARY`. With neither set, the CLI, MCP server and `share` use the same rules.
+
+- **macOS** uses `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`.
+- **Linux** keeps using that file if it already exists. New libraries use `$XDG_DATA_HOME/readknit/library.sqlite`. If `XDG_DATA_HOME` is unset, empty or relative, the location is `$HOME/.local/share/readknit/library.sqlite`.
+
+`rknit share` records the absolute path at registration. Run it again if you change libraries.
 
 ## MCP Server (`rknit mcp`)
 

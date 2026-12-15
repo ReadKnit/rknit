@@ -34,7 +34,15 @@ use std::sync::Arc;
 #[derive(Parser)]
 #[command(name = "rknit", version)]
 struct Cli {
-    /// Path to the library file [default: READKNIT_LIBRARY, or $HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite]
+    /// Path to the SQLite library file. Overrides READKNIT_LIBRARY.
+    #[cfg_attr(
+        target_os = "macos",
+        doc = "Defaults to $HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite."
+    )]
+    #[cfg_attr(
+        target_os = "linux",
+        doc = "Keeps existing libraries. New libraries use readknit/library.sqlite under XDG_DATA_HOME or $HOME/.local/share."
+    )]
     #[arg(long, global = true, value_name = "FILE")]
     library: Option<String>,
     /// Debug builds only: ignore site robots.txt rules when fetching
@@ -172,7 +180,7 @@ enum Command {
     /// Start a Model Context Protocol (MCP) server over stdio for AI assistants
     Mcp,
     /// Install the native messaging host so the ReadKnit browser extension can
-    /// share this library once sharing is enabled in the extension's Settings
+    /// share this library on macOS or Linux once sharing is enabled in Settings
     Share {
         /// Browser extension ID (32 lowercase letters a-p, shown in the
         /// extension's Settings and on the browser's extensions page)
