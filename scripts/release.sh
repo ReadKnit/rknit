@@ -51,13 +51,13 @@ if ! cargo fmt --all -- --check > /dev/null; then
 fi
 scripts/build_wasm.sh
 
-# Works whether this directory is a standalone repo or a subdirectory of a monorepo.
+# Check only the files used to build this release.
 if [ -n "$(git status --porcelain -- .)" ]; then
   echo "Working tree has uncommitted changes: commit them and wait for ${repository} to sync before releasing" >&2
   git status --short -- . >&2
   exit 1
 fi
-# Strip `.member` (present only in the monorepo) so the tree matches the mirrored repo.
+# Compare the release files with the published tree, excluding the local marker.
 here=$(git ls-tree --full-tree "$(git rev-parse "HEAD:$(git rev-parse --show-prefix)")" | awk -F '\t' '$2 != ".member"' | git mktree)
 published=$(gh api "repos/${repository}/commits/HEAD" --jq '.sha + " " + .commit.tree.sha')
 commit=${published% *}

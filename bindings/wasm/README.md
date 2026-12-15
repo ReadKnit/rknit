@@ -18,5 +18,5 @@ Every call except `Library.open` blocks synchronously and should run inside a de
 Build with `scripts/build_wasm.sh` from the repository root (requires the `wasm32-unknown-unknown` target, matching `wasm-bindgen-cli`, `cargo-about` for release builds, and LLVM), then test in Node:
 
 ```bash
-node --test bindings/wasm/tests/
+node --test bindings/wasm/tests/*.test.mjs
 ```

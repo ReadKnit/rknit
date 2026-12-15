@@ -1,8 +1,6 @@
 #!/bin/bash
 # Builds ReadKnit for Swift: compiles the static Rust library into an
-# XCFramework and generates UniFFI Swift bindings in `dist/`. The Swift
-# package (github.com/ReadKnit/swift) invokes this script for its pinned
-# engine version.
+# XCFramework and generates UniFFI Swift bindings in `dist/`.
 #
 # Outputs:
 #   dist/ReadKnitFFI.xcframework   static library for this Mac's architecture (arm64 on Apple silicon)
