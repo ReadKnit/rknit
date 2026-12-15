@@ -110,11 +110,12 @@ pub fn download_url_content(url: &str) -> Result<Vec<u8>> {
     Ok(content)
 }
 
-/// Returns the text at `url`, decoded with the character set its server
-/// declares, or UTF-8 when it declares none.
-pub fn download_url_content_as_string(url: &str) -> Result<String> {
+/// Returns the decoded page text and the final URL after redirects.
+pub fn download_page(url: &str) -> Result<(String, String)> {
     let response = send(client().get(url), url, "getting content of", "downloading content of")?;
-    response.text().map_err(|e| cut_short(url, e))
+    let address = response.url().to_string();
+    let html = response.text().map_err(|e| cut_short(url, e))?;
+    Ok((html, address))
 }
 
 /// Returns whether `url` is a web page, based on the content type its

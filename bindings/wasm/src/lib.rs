@@ -951,7 +951,7 @@ pub fn error_code_for_http_status(status: u16) -> JsValue {
 }
 
 /// Returns the tables of contents of a page, best first. With `search_site`,
-/// also includes the page's feeds and the site's sitemap, fetched through
+/// also includes linked contents pages, feeds and the sitemap fetched through
 /// `loader`.
 #[wasm_bindgen(js_name = discoverToc)]
 pub fn discover_toc(page_html: String, page_url: String, search_site: bool, loader: PageLoader) -> Answer<JsValue> {

@@ -103,6 +103,8 @@ impl Downloader for Flaky {
 #[test]
 fn discover_toc_returns_the_contents_page_table_of_contents_with_its_page_count() {
     let found = tools::discover_toc(handbook().as_ref(), &format!("{}toc.html", HANDBOOK_URL)).unwrap();
+    let from_chapter = tools::discover_toc(handbook().as_ref(), &chapter(1)).unwrap();
+    assert_eq!(from_chapter[0].urls, found[0].urls);
     let contents = serde_json::to_value(&found[0]).unwrap();
     assert_eq!(contents["source"], "navigation");
     assert_eq!(contents["url_count"], 26);

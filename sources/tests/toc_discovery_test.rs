@@ -79,12 +79,22 @@ fn a_books_contents_page_gives_its_chapters_with_their_nesting() {
 }
 
 #[test]
-fn a_chapter_whose_sidebar_a_script_fills_in_has_no_contents_as_served() {
-    // The book's sidebar is written by toc.js, so the page as the server
-    // sends it has no list of chapters. The page as a browser renders it does.
+fn a_chapter_with_a_scripted_sidebar_advertises_the_same_tree_as_the_contents_page() {
     let url = handbook("ch04-01-what-is-a-tally.html");
     let html = saved_page(HANDBOOK, url.as_str());
+    // Only the site search can load the sidebar's noscript iframe.
     assert!(toc_candidates_in_page(html.as_str(), url.as_str()).is_empty());
+    let site = DownloaderFromLocalCache {
+        site: HANDBOOK,
+        latency: std::time::Duration::ZERO,
+    };
+    let contents = handbook("toc.html");
+    let expected = toc_candidates_in_page(&saved_page(HANDBOOK, &contents), &contents);
+    let found = discover_toc(&html, &url, &site);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].source, TocSource::Navigation);
+    assert_eq!(found[0].urls, expected[0].urls);
+    assert_eq!(Origin::found(&url, &found[0]).pages(&site).unwrap(), expected[0].urls);
 }
 
 #[test]

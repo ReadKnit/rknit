@@ -52,6 +52,13 @@ pub trait Downloader: Send + Sync {
     /// Returns the text at `url` (a web page, feed, or sitemap).
     fn download_url_content_as_string(&self, url: &str) -> Result<String>;
 
+    /// Returns the page text and its final URL for resolving relative links.
+    /// Loaders that don't expose redirects use the requested URL.
+    fn download_page(&self, url: &str) -> Result<(String, String)> {
+        self.download_url_content_as_string(url)
+            .map(|html| (html, url.to_owned()))
+    }
+
     /// Reports whether `url` resolves to an HTML page. Called before downloading
     /// a page; downloaders that load pages directly (such as a web view with a
     /// user session) can leave the default `true` implementation.
@@ -108,7 +115,11 @@ pub struct DefaultDownloader;
 #[cfg(not(target_arch = "wasm32"))]
 impl Downloader for DefaultDownloader {
     fn download_url_content_as_string(&self, url: &str) -> Result<String> {
-        network::download_url_content_as_string(url)
+        self.download_page(url).map(|(html, _)| html)
+    }
+
+    fn download_page(&self, url: &str) -> Result<(String, String)> {
+        network::download_page(url)
     }
 
     fn is_html_url(&self, url: &str) -> Result<bool> {

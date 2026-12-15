@@ -3,7 +3,7 @@
 
 use super::dom::parse_html_document;
 use super::robots::Robots;
-use super::toc_discovery::{discover_toc, links_in_html, TocCandidate};
+use super::toc_discovery::{discover_toc_at, links_in_html, TocCandidate};
 use super::{Downloader, UrlDesc, WebSource};
 use rknit_api::contract::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -117,10 +117,12 @@ impl Origin {
         if let Some(links) = &self.links {
             return Ok(self.kept(links));
         }
-        let page = downloader.download_url_content_as_string(&self.address)?;
         let listed = match &self.picked {
-            Some(selectors) => self.picked_links(&page, selectors)?,
-            None => self.table_of_contents(&page, downloader)?,
+            Some(selectors) => {
+                let (page, address) = downloader.download_page(&self.address)?;
+                self.picked_links(&page, &address, selectors)?
+            }
+            None => self.table_of_contents(downloader)?,
         };
         let kept = self.kept(&listed);
         if kept.is_empty() && self.arranged.is_none() {
@@ -166,7 +168,7 @@ impl Origin {
     }
 
     /// Extracts links from the elements of `page` matching `selectors`.
-    fn picked_links(&self, page: &str, selectors: &[String]) -> Result<Vec<UrlDesc>> {
+    fn picked_links(&self, page: &str, address: &str, selectors: &[String]) -> Result<Vec<UrlDesc>> {
         let document = parse_html_document(page);
         let parts: String = selectors
             .iter()
@@ -179,14 +181,14 @@ impl Origin {
                 self.address
             )));
         }
-        Ok(links_in_html(&parts, &self.address))
+        Ok(links_in_html(&parts, address))
     }
 
-    /// Re-discovers the matching table of contents on `page`: prefers the
+    /// Re-discovers the matching table of contents at the saved address. It prefers the
     /// candidate with the original label, falling back to another candidate of
     /// the same source kind if the label changed.
-    fn table_of_contents(&self, page: &str, downloader: &dyn Downloader) -> Result<Vec<UrlDesc>> {
-        let mut candidates = discover_toc(page, &self.address, downloader);
+    fn table_of_contents(&self, downloader: &dyn Downloader) -> Result<Vec<UrlDesc>> {
+        let mut candidates = discover_toc_at(&self.address, downloader)?;
         candidates.retain(|candidate| candidate.source.name() == self.toc);
         let same_label = candidates
             .iter()
@@ -234,6 +236,7 @@ fn addresses(urls: &[UrlDesc]) -> HashSet<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::web::toc_discovery::discover_toc;
     use std::collections::HashMap;
 
     /// Serves pages from a map.

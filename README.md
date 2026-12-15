@@ -34,10 +34,12 @@ export READKNIT_LIBRARY=~/books.sqlite
 Discover a table of contents, fetch a book, and export it using the book ID printed by `fetch` (`1` below):
 
 ```bash
-rknit toc https://doc.rust-lang.org/book/toc.html
-rknit fetch --toc 1 https://doc.rust-lang.org/book/toc.html
+rknit toc https://doc.rust-lang.org/book/
+rknit fetch --toc 1 https://doc.rust-lang.org/book/
 rknit export 1 --epub rust-book.epub
 ```
+
+If your installed version needs a separate contents page, use `https://doc.rust-lang.org/book/toc.html` for both commands.
 
 Run `rknit help` for all commands (`list`, `show`, `search`, `read`, `edit`, `delete`, `tokenizers`, `retry`, `refetch`, `mcp`, `share`, `browser-host`) and `rknit help export` for all ten export formats. See [rknit/README.md](rknit/README.md) for command details and MCP client setup.
 

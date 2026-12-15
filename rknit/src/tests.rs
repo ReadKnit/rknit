@@ -8,6 +8,7 @@ mod test_sites;
 use super::*;
 use rknit_core::contract::safe_export_stem;
 use rknit_core::contract::ErrorCode;
+use rknit_core::web::toc_discovery::discover_toc;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -160,6 +161,8 @@ fn toc_lists_the_tables_of_contents_of_a_page_with_how_many_pages_each_has() {
     // With its pages: chapter 4 contains its sections.
     let with_pages = shelf.rknit(&["toc", CONTENTS, "--pages"]).unwrap();
     assert_eq!(with_pages.lines().count(), 1 + proposed[0].url_count as usize);
+    let chapter = handbook("ch04-01-what-is-a-tally.html");
+    assert_eq!(shelf.rknit(&["toc", &chapter, "--pages"]).unwrap(), with_pages);
     assert!(
         with_pages.contains(&format!(
             "\n  4. Understanding Tallies  {}\n    4.1. What Is a Tally?  {}\n",

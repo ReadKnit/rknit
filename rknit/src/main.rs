@@ -12,7 +12,7 @@ mod tests;
 use clap::{Args, Parser, Subcommand};
 use rknit_core::contract::{Disk, Error, Following, Output, ProgressTracker, Rendering, Result};
 use rknit_core::ir::{Details, Missing, MissingKind};
-use rknit_core::web::toc_discovery::{discover_toc, TocCandidate, TocSource};
+use rknit_core::web::toc_discovery::{discover_toc_at, TocSource};
 use rknit_core::web::{DefaultDownloader, Downloader, Origin, UrlDesc, WebSource};
 use rknit_core::{FetchInto, Library, OutlineSection};
 use rknit_plugins::chunks::{
@@ -61,6 +61,10 @@ struct Debugging {
 impl Downloader for Debugging {
     fn download_url_content_as_string(&self, url: &str) -> Result<String> {
         self.inner.download_url_content_as_string(url)
+    }
+
+    fn download_page(&self, url: &str) -> Result<(String, String)> {
+        self.inner.download_page(url)
     }
 
     fn is_html_url(&self, url: &str) -> Result<bool> {
@@ -402,7 +406,7 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
     let open = || Library::open(&library_path()?);
     match command {
         Command::Toc { url, pages, json } => {
-            let candidates = tables_of_contents(&url, downloader.as_ref())?;
+            let candidates = discover_toc_at(&url, downloader.as_ref())?;
             if json {
                 writeln!(out, "{:#}", json!(candidates))?;
                 return Ok(());
@@ -562,12 +566,6 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
     }
 }
 
-/// Returns the tables of contents found for the page at `url`, best first.
-fn tables_of_contents(url: &str, downloader: &dyn Downloader) -> Result<Vec<TocCandidate>> {
-    let page = downloader.download_url_content_as_string(url)?;
-    Ok(discover_toc(&page, url, downloader))
-}
-
 /// Runs a fetch while streaming progress to stderr, then prints a summary of
 /// any failed downloads afterward regardless of whether the fetch succeeded.
 fn followed<T>(strict: bool, read: impl FnOnce(&Arc<dyn ProgressTracker>) -> Result<T>) -> Result<T> {
@@ -619,7 +617,7 @@ fn fetch_book(fetch: Fetch, library: &mut Library, downloader: Arc<dyn Downloade
                     "--toc inspects a single page's table of contents; pass only one URL",
                 ));
             };
-            let mut candidates = tables_of_contents(address, downloader.as_ref())?;
+            let mut candidates = discover_toc_at(address, downloader.as_ref())?;
             if candidates.is_empty() {
                 return Err(Error::new(format!("No table of contents found at {}", address)));
             }

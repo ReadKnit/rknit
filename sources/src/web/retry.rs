@@ -169,6 +169,10 @@ impl Downloader for Retrying {
         self.attempt(url, true, || self.inner.download_url_content_as_string(url))
     }
 
+    fn download_page(&self, url: &str) -> Result<(String, String)> {
+        self.attempt(url, true, || self.inner.download_page(url))
+    }
+
     fn is_html_url(&self, url: &str) -> Result<bool> {
         self.attempt(url, false, || self.inner.is_html_url(url))
     }

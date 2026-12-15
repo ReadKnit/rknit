@@ -842,7 +842,7 @@ fn counting_with(tokenizer: &Option<Arc<RuntimeTokenizer>>) -> &dyn Tokenizer {
 }
 
 /// Discovers candidate tables of contents on `page_html` at `page_url`, ranked
-/// best first. When `search_site` is `true`, also inspects advertised feeds
+/// best first. When `search_site` is `true`, also inspects linked contents pages, feeds
 /// and `sitemap.xml` via `loader` (or direct HTTP when `None`).
 #[uniffi::export]
 pub fn discover_toc(

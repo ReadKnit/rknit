@@ -260,8 +260,7 @@ pub struct Export {
 
 /// Returns the tables of contents found for the page at `url`, best first.
 pub fn discover_toc(downloader: &dyn Downloader, url: &str) -> Result<Vec<TocCandidate>> {
-    let page = downloader.download_url_content_as_string(url)?;
-    Ok(toc_discovery::discover_toc(&page, url, downloader))
+    toc_discovery::discover_toc_at(url, downloader)
 }
 
 /// Callback invoked on download threads after each completed download (serialized

@@ -1,7 +1,7 @@
 // Tests the WebAssembly binding from JavaScript using the purpose-built
 // handbook fixture (`fixtures/handbook`). A mock loader serves the fixture
 // pages the way a browser would. Run `scripts/build_wasm.sh` first, then
-// `node --test bindings/wasm/tests/`.
+// `node --test bindings/wasm/tests/*.test.mjs`.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -326,6 +326,20 @@ test('discoverToc and linksInHtml preserve nested chapter structure', () => {
 
   const picked = linksInHtml(html, url);
   assert.ok(picked.some((entry) => entry.sub_urls.length > 0));
+});
+
+test('only site discovery follows a chapter’s HTML sidebar fallback', () => {
+  const chapter = HANDBOOK + CHAPTERS[1];
+  const contents = HANDBOOK + 'toc.html';
+  const saved = savedHandbook();
+  const html = saved.page(chapter);
+  const asked = [];
+  const loader = { ...saved, page: (url) => { asked.push(url); return saved.page(url); } };
+  assert.deepEqual(discoverToc(html, chapter, false, loader), []);
+  assert.deepEqual(asked, []);
+  const fromChapter = discoverToc(html, chapter, true, loader);
+  assert.deepEqual(fromChapter, discoverToc(saved.page(contents), contents, false, loader));
+  assert.deepEqual(asked.filter((url) => url.startsWith(HANDBOOK)), [contents]);
 });
 
 test('pagesAgain resolves refetch URLs from a stored origin without downloading chapters', () => {

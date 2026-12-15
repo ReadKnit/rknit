@@ -31,10 +31,12 @@ cargo install rknit
 Run `rknit help <command>` for full options.
 
 ```bash
-rknit toc https://doc.rust-lang.org/book/toc.html
-rknit fetch --toc 1 https://doc.rust-lang.org/book/toc.html
+rknit toc https://doc.rust-lang.org/book/
+rknit fetch --toc 1 https://doc.rust-lang.org/book/
 rknit export 1 --epub rust-book.epub
 ```
+
+For a book with a scripted sidebar, try the book's home page or a chapter. Discovery reads inline links, HTML fallbacks in `<noscript>`, same-origin contents frames and links marked `rel="contents"` or `rel="toc"`, feeds, and sitemaps. The CLI does not run JavaScript. If a site exposes its navigation only through JavaScript, pass the individual URLs to `fetch` or open the rendered page in [ReadKnit for Chrome](https://github.com/ReadKnit/chrome-extension).
 
 Command output is printed to `stdout` (pass `--json` for structured JSON), and fetch progress is printed to `stderr`. Fetches continue past individual page errors unless `--strict` is set.
 

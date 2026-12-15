@@ -1,7 +1,7 @@
 //! Discovers candidate tables of contents on a web page so users can pick a
 //! chapter list without manually selecting DOM elements. Candidates are
-//! discovered from in-page link clusters and article lists, advertised
-//! RSS/Atom feeds, and the site's `sitemap.xml`.
+//! discovered from in-page link clusters and article lists, linked contents
+//! pages, advertised RSS/Atom feeds, and the site's `sitemap.xml`.
 
 use super::dom::{
     absolute_links_to_follow, normalize_text, parse_html_document, replace_relative_urls_with_absolute, NodeExt,
@@ -10,6 +10,7 @@ use super::dom::{
 use super::robots::Robots;
 use super::sitemap::{link_title, sitemap_from_html_str, sitemap_from_node};
 use super::{Downloader, UrlDesc};
+use kuchikikiki::traits::TendrilSink;
 use kuchikikiki::NodeData;
 use regex::Regex;
 use rknit_api::contract::page_key;
@@ -22,6 +23,8 @@ use url::Url;
 const MIN_LINKS: usize = 3;
 /// The maximum number of in-page candidates to return.
 const MAX_PAGE_CANDIDATES: usize = 10;
+/// Only follow explicit contents references, one level deep.
+const MAX_CONTENTS_PAGES: usize = 3;
 /// The maximum number of sitemap files one discovery reads: the index and its children.
 const MAX_SITEMAP_FILES: usize = 12;
 
@@ -115,22 +118,60 @@ fn web_page_address(href: &str) -> Option<String> {
     Some(page_key(target.as_str()))
 }
 
+/// Fetch a page for discovery, resolving its links against the destination
+/// of any redirects (for example, from `/book` to `/stable/book/`).
+pub fn discover_toc_at(url: &str, downloader: &dyn Downloader) -> rknit_api::contract::Result<Vec<TocCandidate>> {
+    let (html, address) = downloader.download_page(url)?;
+    Ok(discover_toc(&html, &address, downloader))
+}
+
 /// Discovers all candidate tables of contents for `page_url`, ranked best
-/// first: in-page navigation/article lists, advertised RSS/Atom feeds, and the
-/// site's XML sitemap (fetching feeds and sitemaps through `downloader`).
+/// first. In addition to the page's own links, look for advertised contents
+/// pages, RSS/Atom feeds and the site's XML sitemap through `downloader`.
 /// If `page_url` itself is a feed, raw XML in `page_html` is parsed directly;
 /// if a web view rendered the feed as HTML with no in-page candidates,
 /// `page_url` is fetched directly to parse the underlying feed. Pages that
 /// already yield in-page candidates are not re-downloaded.
 pub fn discover_toc(page_html: &str, page_url: &str, downloader: &dyn Downloader) -> Vec<TocCandidate> {
-    let mut candidates = toc_candidates_in_page(page_html, page_url);
+    let Some(page) = Page::new(page_url) else {
+        return vec![];
+    };
+    let doc = parse_page(page_html, &page);
+    let mut candidates = candidates_in_document(&doc, &page);
+    let robots = page
+        .url
+        .join("/robots.txt")
+        .ok()
+        .and_then(|url| downloader.download_url_content_as_string(url.as_str()).ok())
+        .unwrap_or_default();
+    let allowed = if downloader.courtesy().robots {
+        Robots::parse(&robots)
+    } else {
+        Robots::default()
+    };
+    for address in contents_pages(&doc, &page)
+        .into_iter()
+        .filter(|url| allowed.allows(url))
+        .take(MAX_CONTENTS_PAGES)
+    {
+        let Ok((html, final_url)) = downloader.download_page(&address) else {
+            continue;
+        };
+        if !same_origin(&page, &final_url) || !allowed.allows(&final_url) {
+            continue;
+        }
+        // Only inspect this document. Its own frames cannot trigger a crawl.
+        if let Some(linked) = toc_candidates_in_page(&html, &final_url).into_iter().next() {
+            include_contents(&mut candidates, linked);
+        }
+    }
     let own_feed = match feed_candidate(page_html, page_url) {
         None if candidates.is_empty() => toc_candidate_from_feed_address(page_url, downloader),
         own_feed => own_feed,
     };
     candidates.extend(own_feed);
-    candidates.append(&mut toc_candidates_from_feeds(page_html, page_url, downloader));
-    candidates.extend(toc_candidate_from_sitemap_xml(page_url, downloader));
+    candidates.extend(toc_candidates_from_feeds(&doc, downloader));
+    candidates.extend(sitemap_candidate(&page, &robots, &allowed, downloader));
     candidates
 }
 
@@ -199,7 +240,18 @@ impl Page {
 }
 
 fn parse_page(page_html: &str, page: &Page) -> NodeRef {
-    let doc = parse_html_document(page_html);
+    // HTML parsers normally keep <noscript> as raw text. Expose the
+    // fallback markup to discovery without changing article extraction.
+    let mut options = kuchikikiki::ParseOpts::default();
+    options.tree_builder.scripting_enabled = false;
+    let doc = kuchikikiki::parse_html_with_options(options).one(page_html);
+    for fallback in doc.select("body noscript").unwrap().collect::<Vec<_>>() {
+        let node = fallback.as_node();
+        while let Some(child) = node.first_child() {
+            node.insert_before(child);
+        }
+        node.detach();
+    }
     let base_path = doc
         .select_first("base[href]")
         .ok()
@@ -207,6 +259,86 @@ fn parse_page(page_html: &str, page: &Page) -> NodeRef {
         .unwrap_or_default();
     replace_relative_urls_with_absolute(&doc, page.url.as_str(), base_path.as_str());
     doc
+}
+
+fn same_origin(page: &Page, address: &str) -> bool {
+    Url::parse(address)
+        .is_ok_and(|url| url.origin() == page.url.origin() && url.username().is_empty() && url.password().is_none())
+}
+
+/// A book may serve its sidebar in a separate document. Limit requests to
+/// frames identified as contents and links explicitly marked as such.
+fn contents_pages(doc: &NodeRef, page: &Page) -> Vec<String> {
+    static CONTENTS_FRAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)(^|[^a-z0-9])(toc|contents|sidebar-iframe)([^a-z0-9]|$)").unwrap());
+    let mut pages = vec![];
+    for element in doc
+        .select("iframe[src], frame[src], link[rel][href], a[rel][href]")
+        .unwrap()
+    {
+        let node = element.as_node();
+        let href = if matches!(node.element_name(), Some("iframe" | "frame")) {
+            let src = node.attr_value("src").unwrap_or_default();
+            let file = src
+                .split(['?', '#'])
+                .next()
+                .unwrap_or_default()
+                .rsplit('/')
+                .next()
+                .unwrap_or_default();
+            let title = node.attr_value("title").unwrap_or_default();
+            if !CONTENTS_FRAME.is_match(file)
+                && !CONTENTS_FRAME.is_match(&title)
+                && !CONTENTS_FRAME.is_match(&naming(node))
+            {
+                continue;
+            }
+            // The browser may already have populated this navigation tree.
+            let sidebar = node.ancestors().find(|ancestor| {
+                ancestor.element_name() == Some("nav") || ancestor.attr_value("role").as_deref() == Some("navigation")
+            });
+            if sidebar.is_some_and(|nav| nav.select("a[href]").unwrap().take(MIN_LINKS).count() == MIN_LINKS) {
+                continue;
+            }
+            src
+        } else if node
+            .attr_value("rel")
+            .unwrap_or_default()
+            .split_ascii_whitespace()
+            .any(|rel| rel.eq_ignore_ascii_case("contents") || rel.eq_ignore_ascii_case("toc"))
+        {
+            node.attr_value("href").unwrap_or_default()
+        } else {
+            continue;
+        };
+        let Some(address) = web_page_address(&href) else {
+            continue;
+        };
+        if address != page.own_address && same_origin(page, &address) && !pages.contains(&address) {
+            pages.push(address);
+        }
+    }
+    pages
+}
+
+/// Prefer a complete book over a chapter's partial menu. Keep the order
+/// and labels of unrelated in-page choices, including rendered sidebars.
+fn include_contents(candidates: &mut Vec<TocCandidate>, linked: TocCandidate) {
+    let addresses = |candidate: &TocCandidate| {
+        let mut urls = HashSet::new();
+        collect_urls(&candidate.urls, &mut urls);
+        urls
+    };
+    let links = addresses(&linked);
+    if candidates.iter().any(|local| links.is_subset(&addresses(local))) {
+        return;
+    }
+    candidates.retain(|local| !addresses(local).is_subset(&links));
+    let position = candidates
+        .iter()
+        .position(|local| local.url_count < linked.url_count)
+        .unwrap_or(candidates.len());
+    candidates.insert(position, linked);
 }
 
 #[derive(Default, Clone, Copy)]
@@ -506,8 +638,12 @@ pub fn toc_candidates_in_page(page_html: &str, page_url: &str) -> Vec<TocCandida
         None => return vec![],
     };
     let doc = parse_page(page_html, &page);
+    candidates_in_document(&doc, &page)
+}
+
+fn candidates_in_document(doc: &NodeRef, page: &Page) -> Vec<TocCandidate> {
     let mut clusters = vec![];
-    measure(&doc, &page, &mut clusters);
+    measure(doc, page, &mut clusters);
 
     // A wrapper adds little to the cluster inside it that contains most of its
     // links. Propose that cluster, not the wrapper with the menus around it.
@@ -625,16 +761,7 @@ pub(crate) fn toc_candidate_from_feed_address(address: &str, downloader: &dyn Do
 }
 
 /// Returns one candidate for each feed the page advertises in its `<head>`.
-pub(crate) fn toc_candidates_from_feeds(
-    page_html: &str,
-    page_url: &str,
-    downloader: &dyn Downloader,
-) -> Vec<TocCandidate> {
-    let page = match Page::new(page_url) {
-        Some(page) => page,
-        None => return vec![],
-    };
-    let doc = parse_page(page_html, &page);
+fn toc_candidates_from_feeds(doc: &NodeRef, downloader: &dyn Downloader) -> Vec<TocCandidate> {
     let mut feed_urls: Vec<String> = vec![];
     for link in doc.select("link[rel~=alternate][href]").unwrap() {
         let kind = link.as_node().attr_value("type").unwrap_or_default();
@@ -684,19 +811,7 @@ fn read_sitemap_file(xml: &str) -> Option<SitemapFile> {
 /// (for example, `https://site.com/docs/intro` matches URLs under `/docs/`).
 /// Sitemaps carry neither titles nor hierarchy, so this returns a flat list
 /// whose titles are populated during fetch.
-pub(crate) fn toc_candidate_from_sitemap_xml(page_url: &str, downloader: &dyn Downloader) -> Option<TocCandidate> {
-    let page = Page::new(page_url)?;
-    let robots = page.url.join("/robots.txt").ok()?;
-    let robots = downloader
-        .download_url_content_as_string(robots.as_str())
-        .unwrap_or_default();
-    // Sitemap entries were not chosen individually by the user, so omit URLs
-    // disallowed by `robots.txt`.
-    let allowed = if downloader.courtesy().robots {
-        Robots::parse(&robots)
-    } else {
-        Robots::default()
-    };
+fn sitemap_candidate(page: &Page, robots: &str, allowed: &Robots, downloader: &dyn Downloader) -> Option<TocCandidate> {
     let mut pending: VecDeque<String> = robots
         .lines()
         .filter_map(|line| {
@@ -768,6 +883,12 @@ mod tests {
         fn download_url_content(&self, url: &str) -> Result<Vec<u8>> {
             self.download_url_content_as_string(url).map(String::into_bytes)
         }
+    }
+
+    fn toc_candidate_from_sitemap_xml(page_url: &str, downloader: &dyn Downloader) -> Option<TocCandidate> {
+        discover_toc("", page_url, downloader)
+            .into_iter()
+            .find(|candidate| candidate.source == TocSource::SitemapXml)
     }
 
     fn url(url: &str, title: &str, sub_urls: Vec<UrlDesc>) -> UrlDesc {
@@ -913,6 +1034,101 @@ mod tests {
     }
 
     #[test]
+    fn a_redirected_book_uses_the_final_url_and_the_contents_pages_own_base() {
+        struct Redirect;
+        impl Downloader for Redirect {
+            fn download_page(&self, url: &str) -> Result<(String, String)> {
+                let (html, address) = match url {
+                    "https://site.com/book" => (
+                        r#"<nav aria-label="Table of contents"><noscript>
+                            <iframe src="../contents.html"></iframe></noscript></nav>"#,
+                        "https://site.com/stable/book/intro.html",
+                    ),
+                    "https://site.com/stable/contents.html" => (
+                        r#"<base href="../chapters/"><ol>
+                            <li><a href="one">One</a></li><li><a href="two">Two</a></li>
+                            <li><a href="three">Three</a></li></ol>"#,
+                        "https://site.com/stable/nav/index.html",
+                    ),
+                    _ => panic!("unexpected page: {url}"),
+                };
+                Ok((html.to_owned(), address.to_owned()))
+            }
+            fn download_url_content_as_string(&self, url: &str) -> Result<String> {
+                assert!(matches!(
+                    url,
+                    "https://site.com/robots.txt" | "https://site.com/sitemap.xml"
+                ));
+                Ok(String::new())
+            }
+            fn download_url_content(&self, _: &str) -> Result<Vec<u8>> {
+                unreachable!()
+            }
+        }
+        let found = discover_toc_at("https://site.com/book", &Redirect).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].urls[0].url, "https://site.com/stable/chapters/one");
+    }
+
+    #[test]
+    fn inline_fallbacks_and_rendered_navigation_do_not_duplicate_a_sidebar() {
+        let page = r#"<nav><noscript><ul>
+            <li><a href="one">One</a></li><li><a href="two">Two</a></li>
+            <li><a href="three">Three</a></li></ul></noscript></nav>"#;
+        let address = "https://site.com/book/";
+        let local = toc_candidates_in_page(page, address);
+        assert_eq!(local[0].url_count, 3);
+        let rendered = page.replace("<noscript>", "").replace(
+            "</noscript>",
+            r#"<noscript><iframe src="toc.html"></iframe></noscript>"#,
+        );
+        let site = SavedPages(HashMap::from([("https://site.com/book/toc.html", BOOK_PAGE)]));
+        let found = discover_toc(&rendered, address, &site);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].urls, local[0].urls);
+    }
+
+    #[test]
+    fn only_explicit_local_contents_are_followed_once_and_robots_rules_apply() {
+        let page = r##"<base href="/guide/"><link rel="Contents" href="chapters#one">
+            <link rel="toc" href="chapters#two"><link rel="contents" href="restricted">
+            <iframe src="https://other.com/toc.html"></iframe>
+            <iframe src="/player.html"></iframe><iframe src="/toc.html#self"></iframe>"##;
+        let address = "https://site.com/toc.html";
+        let doc = parse_page(page, &Page::new(address).unwrap());
+        assert_eq!(
+            contents_pages(&doc, &Page::new(address).unwrap()),
+            ["https://site.com/guide/chapters", "https://site.com/guide/restricted"]
+        );
+        let site = SavedPages(HashMap::from([
+            (
+                "https://site.com/robots.txt",
+                "User-agent: *\nDisallow: /guide/restricted",
+            ),
+            ("https://site.com/guide/restricted", BOOK_PAGE),
+            (
+                "https://site.com/guide/chapters",
+                r#"<iframe src="/nested/toc.html"></iframe>"#,
+            ),
+            ("https://site.com/nested/toc.html", BOOK_PAGE),
+        ]));
+        assert!(discover_toc(page, address, &site).is_empty());
+    }
+
+    #[test]
+    fn a_larger_contents_list_supersedes_a_partial_menu_but_keeps_unrelated_choices() {
+        let page = r#"<link rel="contents" href="full.html"><nav>
+            <a href="one">One</a><a href="two">Two</a><a href="three">Three</a></nav>
+            <footer><a href="/a">A</a><a href="/b">B</a><a href="/c">C</a></footer>"#;
+        let full = r#"<ol><li><a href="one">One</a></li><li><a href="two">Two</a></li>
+            <li><a href="three">Three</a></li><li><a href="four">Four</a></li></ol>"#;
+        let site = SavedPages(HashMap::from([("https://site.com/full.html", full)]));
+        let found = discover_toc(page, "https://site.com/", &site);
+        assert_eq!(found.iter().map(|c| c.url_count).collect::<Vec<_>>(), [4, 3]);
+        assert_eq!(found[1].label, "Footer links");
+    }
+
+    #[test]
     fn feeds_the_page_advertises_become_candidates() {
         let page = r##"<html><head>
             <link rel="alternate" type="application/rss+xml" href="/feed.xml">
@@ -938,7 +1154,7 @@ mod tests {
             ),
         ]));
 
-        let candidates = toc_candidates_from_feeds(page, "https://site.com/blog/", &downloader);
+        let candidates = discover_toc(page, "https://site.com/blog/", &downloader);
 
         assert_eq!(candidates.len(), 2);
         assert_eq!(candidates[0].label, "Site & Blog");
