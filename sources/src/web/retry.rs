@@ -7,14 +7,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use url::Url;
+use web_time::Instant;
 
 /// Retry configuration for transient download failures.
 ///
 /// Each download is attempted up to `attempts` times using exponential backoff
 /// starting at `first_wait` and doubling on each retry. When a server responds
 /// with `Retry-After`, all downloads to that site pause for the requested
-/// duration unless it exceeds `longest_wait` (in which case the download fails
-/// immediately without retrying). After `refusals` consecutive refused
+/// duration. If it exceeds `longest_wait`, skip the remaining requests to
+/// that origin for this fetch. After `refusals` consecutive refused
 /// downloads (HTTP 403, or HTTP 429 still failing after retries), `Retrying`
 /// stops sending further download requests to that site—remaining downloads
 /// fail immediately with `ErrorCode::Unspecified` (skipped requested pages are
@@ -56,13 +57,13 @@ fn pause(wait: Duration) {
 }
 
 /// Per-origin retry and refusal state tracked during a fetch.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Site {
     /// Consecutive download refusals from this origin.
     refused: u32,
-    /// Earliest time this origin may be requested again (on platforms with `Instant`).
-    #[cfg(not(target_arch = "wasm32"))]
-    asked_again_at: Option<std::time::Instant>,
+    /// A delay that exceeded the fetch's wait budget stops this origin.
+    excessive_wait: Option<Duration>,
+    asked_again_at: Option<Instant>,
 }
 
 /// Extracts the origin string of `url` for per-site tracking and `hold` calls.
@@ -93,23 +94,45 @@ impl Retrying {
         of(sites.entry(site.to_string()).or_default())
     }
 
-    /// Sleeps until `site`'s active backoff window expires. On WebAssembly,
-    /// requests run sequentially so any backoff has already elapsed.
-    fn wait_for(&self, _site: &str) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(at) = self.site(_site, |site| site.asked_again_at) {
-            pause(at.saturating_duration_since(std::time::Instant::now()));
+    /// Another worker may extend the pause or stop the origin while we sleep.
+    fn wait_for(&self, site: &str, url: &str) -> Result<()> {
+        loop {
+            let state = self.site(site, |state| *state);
+            if let Some(wait) = state.excessive_wait {
+                return Err(Error::new(format!(
+                    "{site} requested a Retry-After delay of {wait:?} beyond the fetch limit, so {url} was skipped"
+                )));
+            }
+            if state.refused >= self.retries.refusals {
+                return Err(Error::new(format!(
+                    "{} refused {} downloads in a row, so no more downloads will be requested from it in this fetch: {} was skipped",
+                    site, self.retries.refusals, url
+                )));
+            }
+            match state
+                .asked_again_at
+                .and_then(|at| at.checked_duration_since(Instant::now()))
+            {
+                Some(wait) if !wait.is_zero() => pause(wait),
+                _ => return Ok(()),
+            }
         }
     }
 
     /// Pauses requests to `site` for `wait`, blocking worker threads and
     /// notifying the underlying downloader to delay queued prefetches.
-    fn hold(&self, _site: &str, wait: Duration) {
-        #[cfg(not(target_arch = "wasm32"))]
-        self.site(_site, |site| {
-            site.asked_again_at = Some(std::time::Instant::now() + wait)
+    fn hold(&self, site: &str, wait: Duration) {
+        let until = Instant::now() + wait;
+        let extended = self.site(site, |state| {
+            if state.excessive_wait.is_some() || state.asked_again_at.is_some_and(|at| at >= until) {
+                return false;
+            }
+            state.asked_again_at = Some(until);
+            true
         });
-        self.inner.hold(_site, Some(wait));
+        if extended {
+            self.inner.hold(site, Some(wait));
+        }
     }
 
     /// Executes `call` against `url`'s origin with backoff and retry handling.
@@ -119,31 +142,35 @@ impl Retrying {
     fn attempt<T>(&self, url: &str, downloads: bool, call: impl Fn() -> Result<T>) -> Result<T> {
         let heeds = self.inner.courtesy().refusals;
         let site = site_of(url);
-        if heeds && self.site(&site, |site| site.refused) >= self.retries.refusals {
-            return Err(Error::new(format!(
-                "{} refused {} downloads in a row, so no more downloads will be requested from it in this fetch: {} was skipped",
-                site, self.retries.refusals, url
-            )));
-        }
         let mut wait = self.retries.first_wait;
         let mut attempt = 1;
         let result = loop {
             if heeds {
-                self.wait_for(&site);
+                self.wait_for(&site, url)?;
             }
-            let error = match call() {
-                Err(error) if error.is_transient() && attempt < self.retries.attempts => error,
+            let mut error = match call() {
+                Err(error) if error.is_transient() => error,
                 result => break result,
             };
-            let mut waited = wait;
+            // Even the last attempt can set a deadline for other chapters.
+            let retry = attempt < self.retries.attempts;
             if let Some(asked) = error.retry_after.filter(|_| heeds) {
                 if asked > self.retries.longest_wait {
+                    self.site(&site, |state| state.excessive_wait = Some(asked));
+                    self.inner.hold(&site, None);
+                    error.cause.push_str(&format!(
+                        ". Retry-After requested {asked:?}, exceeding the {:?} fetch limit",
+                        self.retries.longest_wait
+                    ));
                     break Err(error);
                 }
-                waited = waited.max(asked);
-                self.hold(&site, waited);
+                self.hold(&site, if retry { wait.max(asked) } else { asked });
+            } else if retry {
+                pause(wait);
             }
-            pause(waited);
+            if !retry {
+                break Err(error);
+            }
             wait *= 2;
             attempt += 1;
         };
@@ -299,7 +326,42 @@ mod tests {
 
         let (flaky, downloader) = retrying_of(1, slow_down(5_000), Courtesy::default());
         assert!(downloader.download_url_content_as_string(PAGE).unwrap_err().refused);
+        let skipped = downloader.download_html("https://site.com/b").unwrap_err();
+        assert!(skipped.cause.contains("Retry-After"));
         assert_eq!(flaky.asked.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            *flaky.held.lock().unwrap(),
+            vec![("https://site.com".to_string(), None)]
+        );
+        assert_eq!(downloader.download_html("https://other.com/a").unwrap(), "page");
+    }
+
+    #[test]
+    fn a_final_retry_after_also_applies_to_the_next_chapter() {
+        let wait = Duration::from_millis(15);
+        let limited = Error::of_http_status("slow down".to_string(), 429, Some(wait));
+        let (flaky, mut downloader) = retrying_of(1, limited, Courtesy::default());
+        downloader.retries.attempts = 1;
+        let began = std::time::Instant::now();
+        assert!(downloader.download_html(PAGE).unwrap_err().refused);
+        assert_eq!(downloader.download_html("https://site.com/b").unwrap(), "page");
+        assert!(began.elapsed() >= wait);
+        assert_eq!(
+            *flaky.held.lock().unwrap(),
+            vec![("https://site.com".to_string(), Some(wait))]
+        );
+    }
+
+    #[test]
+    fn a_shorter_response_cannot_cancel_another_workers_wait() {
+        let (flaky, downloader) = retrying(0, ErrorCode::Transient);
+        let origin = "https://site.com";
+        downloader.hold(origin, Duration::from_secs(2));
+        downloader.hold(origin, Duration::from_millis(1));
+        assert_eq!(
+            *flaky.held.lock().unwrap(),
+            vec![(origin.to_string(), Some(Duration::from_secs(2)))]
+        );
     }
 
     #[test]

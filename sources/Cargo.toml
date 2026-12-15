@@ -21,11 +21,13 @@ serde_json.workspace = true
 regex.workspace = true
 roxmltree.workspace = true
 math-core.workspace = true
+web-time = "1.1"
 
 # Threads and a blocking HTTP client are not available in a browser. There
 # the engine requests downloads one at a time through the caller's downloader.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest.workspace = true
+httpdate = "1"
 threadpool.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

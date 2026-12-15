@@ -6,7 +6,7 @@ use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::header::CONTENT_TYPE;
 use rknit_api::contract::{Error, ErrorCode, Result};
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 /// Returns the client every request goes through. It sends a user agent
 /// that identifies it, which some sites require before they respond.
@@ -39,31 +39,8 @@ fn retry_after(header: &str) -> Option<Duration> {
     if let Ok(seconds) = header.parse::<u64>() {
         return Some(Duration::from_secs(seconds));
     }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    Some(Duration::from_secs(seconds_of_http_date(header)?.saturating_sub(now)))
-}
-
-/// Returns an HTTP date as seconds since 1970-01-01 UTC.
-fn seconds_of_http_date(date: &str) -> Option<u64> {
-    let mut parts = date.split_once(", ")?.1.split(' ');
-    let day: u64 = parts.next()?.parse().ok()?;
-    let month = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ]
-    .iter()
-    .position(|name| Some(*name) == parts.clone().next())? as u64
-        + 1;
-    let year: u64 = parts.nth(1)?.parse().ok()?;
-    let mut time = parts.next()?.split(':').map(|part| part.parse::<u64>().ok());
-    let (hours, minutes, seconds) = (time.next()??, time.next()??, time.next()??);
-    // Days since 1970-01-01, counting the year as starting in March.
-    let (year, month) = if month <= 2 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
-    let days = year * 365 + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 1;
-    Some((days.checked_sub(719_468)?) * 86_400 + hours * 3_600 + minutes * 60 + seconds)
+    let at = httpdate::parse_http_date(header).ok()?;
+    Some(at.duration_since(SystemTime::now()).unwrap_or_default())
 }
 
 /// Sends `request` and returns the server's response when it is a success.
@@ -195,16 +172,13 @@ mod tests {
     #[test]
     fn a_retry_after_is_a_number_of_seconds_or_a_date() {
         assert_eq!(retry_after("120"), Some(Duration::from_secs(120)));
-        assert_eq!(
-            seconds_of_http_date("Wed, 21 Oct 2015 07:28:00 GMT"),
-            Some(1_445_412_480)
-        );
-        assert_eq!(
-            seconds_of_http_date("Thu, 29 Feb 2024 00:00:00 GMT"),
-            Some(1_709_164_800)
-        );
+        let future = httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(120));
+        let delay = retry_after(&future).unwrap();
+        assert!(delay > Duration::from_secs(115) && delay <= Duration::from_secs(120));
         // A date in the past requires no wait.
         assert_eq!(retry_after("Wed, 21 Oct 2015 07:28:00 GMT"), Some(Duration::ZERO));
         assert_eq!(retry_after("soon"), None);
+        assert_eq!(retry_after("Wed, 31 Feb 2024 10:00:00 GMT"), None);
+        assert_eq!(retry_after("Sat, 01 Jan 0000 00:00:00 GMT"), None);
     }
 }
