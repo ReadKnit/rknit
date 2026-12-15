@@ -11,6 +11,7 @@ from pathlib import Path
 
 class Book(BaseHTTPRequestHandler):
     requests = Counter()
+    unavailable = None
     pair = None
     lock = threading.Lock()
     active = peak = 0
@@ -25,10 +26,15 @@ class Book(BaseHTTPRequestHandler):
     def do_GET(self):
         with Book.lock:
             Book.requests[self.path] += 1
-        if self.path in ("/verify", "/limited"):
-            self.send_response(429)
+        if self.path == Book.unavailable:
+            self.send_error(404)
+            return
+        if self.path in ("/verify", "/challenge", "/limited"):
+            self.send_response(200 if self.path == "/challenge" else 429)
             self.send_header("Content-Type", "text/html")
-            if self.path == "/verify":
+            if self.path == "/challenge":
+                self.send_header("CF-Mitigated", "challenge")
+            elif self.path == "/verify":
                 self.send_header("X-Vercel-Mitigated", "challenge")
             else:
                 self.send_header("Retry-After", "120")
@@ -84,20 +90,32 @@ def compare(binary, directory, origin):
     Book.pair = threading.Event()
     book = run("fetch", "--render", "--jobs", "2", "--strict", "--toc", "1", url)
     assert Book.peak == 2, "The chapter requests did not overlap"
+    Book.pair = None
     for section in ("1", "2", "3"):
         text = run("read", book, section)
         print(text)
         assert f"Chapter {section}" in text and "appeared in full" in text
         assert "Loading the chapter" not in text
-    missing = subprocess.run([binary, "toc", "--render", url + "/missing"], capture_output=True, text=True, timeout=45)
+    # Rebuild the book from the scripted contents page, then recover a
+    # chapter that was unavailable during a separate partial fetch.
+    assert run("refetch", "--render", "--strict", book) == book
+    assert "appeared in full" in run("read", book, "3")
+    Book.unavailable = "/book/2"
+    partial = run("fetch", "--render", url + "/1", url + "/2")
+    Book.unavailable = None
+    run("retry", "--render", "--strict", partial)
+    assert "appeared in full" in run("read", partial, "2")
+    missing = subprocess.run([*cli, "toc", "--render", url + "/missing"], capture_output=True, text=True, timeout=45)
     assert missing.returncode != 0 and "HTTP 404" in missing.stderr, missing.stderr
-    for path in ("/verify", "/limited"):
+    for path, status in (("/verify", 429), ("/challenge", 200), ("/limited", 429)):
         for flags in ([], ["--render"]):
             before = Book.requests[path]
             command = [*cli, "fetch", "--strict", *flags, origin + path]
             failure = subprocess.run(command, capture_output=True, text=True, timeout=45)
-            assert failure.returncode != 0 and "HTTP 429" in failure.stderr, failure.stderr
-            assert ("browser verification" in failure.stderr) == (path == "/verify"), failure.stderr
+            assert failure.returncode != 0 and f"HTTP {status}" in failure.stderr, failure.stderr
+            assert ("browser verification" in failure.stderr) == (path != "/limited"), failure.stderr
+            if path == "/limited":
+                assert "Retry-After" in failure.stderr, failure.stderr
             assert Book.requests[path] == before + 1, "Unexpected retry"
 
 

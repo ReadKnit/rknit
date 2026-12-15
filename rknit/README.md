@@ -40,9 +40,11 @@ rknit export 1 --epub rust-book.epub
 
 For a book with a scripted sidebar, try the book's home page or a chapter. Discovery reads inline links, HTML fallbacks in `<noscript>`, same-origin contents frames and links marked `rel="contents"` or `rel="toc"`, feeds, and sitemaps. If a site requires JavaScript, open the page in [ReadKnit for Chrome](https://github.com/ReadKnit/chrome-extension) or try the experimental `render-probe` feature on macOS or Linux.
 
-Build from source with `cargo build -p rknit --features render-probe` to enable `toc --render` and `fetch --render`. Both use an installed Chrome or Chromium in a temporary profile. Set `READKNIT_BROWSER` to its absolute executable path if discovery fails. `fetch --render --jobs 2` allows two chapter tabs at once. The default is four. Each tab waits one second after load and can miss later changes. `retry`, `refetch` and MCP still use direct HTTP.
+Build from source with `cargo build -p rknit --features render-probe` to enable `--render` for `toc`, `fetch`, `retry` and `refetch`. These commands use an installed Chrome or Chromium in a temporary profile when you pass the flag. Set `READKNIT_BROWSER` to its absolute executable path if discovery fails. `fetch --render --jobs 2` allows two chapter tabs at once. The default is four. Each tab waits one second after load and can miss later changes. Images and MCP still use direct HTTP.
 
-If a site requires verification in your existing browser session, use the Chrome extension and share the resulting book through Settings → MCP. The CLI reports recognized verification challenges without automatically retrying them, including those that use HTTP 429. Ordinary HTTP 429 responses still follow the retry policy during a fetch.
+Pass the flag each time. Use `retry --render ID` for missing chapters. If a chapter was saved with only a loading message, `refetch --render --strict ID` rebuilds the book and leaves the original in place on a reported failure. Check the resulting text with `read`. A successful extraction can still be incomplete.
+
+If a site requires verification in your existing browser session, use the Chrome extension and share the resulting book through Settings → MCP. The CLI reports recognized verification challenges without automatically retrying them, including those that use HTTP 429. During a fetch, ordinary rate limits with `Retry-After` pause new requests to that origin. If the delay exceeds 60 seconds, further requests to it are skipped for this fetch.
 
 Command output is printed to `stdout` (pass `--json` for structured JSON), and fetch progress is printed to `stderr`. Fetches continue past individual page errors unless `--strict` is set.
 

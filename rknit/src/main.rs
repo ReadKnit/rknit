@@ -176,6 +176,10 @@ enum Command {
     /// Retry downloading a book's missing pages and images, and report any items still missing
     Retry {
         id: i64,
+        /// Experimentally render missing pages in a temporary Chrome or Chromium profile
+        #[cfg(all(unix, feature = "render-probe"))]
+        #[arg(long)]
+        render: bool,
         /// Abort on the first failure: if any page or image fails, store nothing
         #[arg(long)]
         strict: bool,
@@ -183,6 +187,10 @@ enum Command {
     /// Re-fetch a book's pages from its original source and replace its content in place
     Refetch {
         id: i64,
+        /// Experimentally render pages in a temporary Chrome or Chromium profile
+        #[cfg(all(unix, feature = "render-probe"))]
+        #[arg(long)]
+        render: bool,
         /// Abort on the first failure: if any page or image fails, leave the book unchanged
         #[arg(long)]
         strict: bool,
@@ -413,9 +421,10 @@ fn main() -> ExitCode {
 fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result<()> {
     #[cfg(all(unix, feature = "render-probe"))]
     let downloader: Arc<dyn Downloader> = match &cli.command {
-        Command::Toc { render: true, .. } | Command::Fetch(Fetch { render: true, .. }) => {
-            Arc::new(render_probe::Rendered::start(downloader)?)
-        }
+        Command::Toc { render: true, .. }
+        | Command::Fetch(Fetch { render: true, .. })
+        | Command::Retry { render: true, .. }
+        | Command::Refetch { render: true, .. } => Arc::new(render_probe::Rendered::start(downloader)?),
         _ => downloader,
     };
     #[cfg(debug_assertions)]
@@ -555,7 +564,7 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
         Command::Tokenizers { pull, json } => {
             manage_tokenizers(&library_path()?, pull.as_deref(), json, downloader.as_ref(), out)
         }
-        Command::Retry { id, strict } => {
+        Command::Retry { id, strict, .. } => {
             let mut library = open()?;
             let source = WebSource::new(vec![], downloader);
             let missing = followed(strict, |progress| library.read_missing(id, &source, progress))?;
@@ -582,7 +591,7 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
             Ok(())
         }
         Command::BrowserHost => browser::serve(&library_path()?, &mut std::io::stdin().lock(), out),
-        Command::Refetch { id, strict } => {
+        Command::Refetch { id, strict, .. } => {
             let mut library = open()?;
             let summary = library.summary(id)?;
             let source = Origin::of(&summary.source)?.source(downloader)?;
