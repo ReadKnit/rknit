@@ -27,13 +27,6 @@ CREATE TABLE IF NOT EXISTS documents (
     missing     TEXT NOT NULL DEFAULT '[]',
     reserved    TEXT NOT NULL DEFAULT '[]'
 );
-CREATE TABLE IF NOT EXISTS mcp_scope (
-    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-    filter TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS mcp_books (
-    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE
-);
 CREATE TABLE IF NOT EXISTS sections (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     document_id   INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -303,8 +296,6 @@ fn store_changes(
 fn nest<T>(rows: Vec<(i64, Option<i64>, T)>, children: impl Fn(&mut T) -> &mut Vec<T>) -> Result<Vec<T>> {
     let mut top: Vec<T> = vec![];
     let mut pending = rows;
-    // Built from the last row backwards, so that each row is complete when
-    // it is placed under its parent
     while let Some((row_id, parent_id, item)) = pending.pop() {
         match parent_id {
             None => top.insert(0, item),
@@ -386,8 +377,6 @@ impl Library {
             std::fs::create_dir_all(parent)?;
         }
         let connection = Connection::open(path).stored()?;
-        // Set on each connection, and outside a transaction, which is where
-        // SQLite applies it
         connection.execute_batch("PRAGMA foreign_keys = ON").stored()?;
         connection
             .execute_batch(&format!("{}{}", SCHEMA, search::SCHEMA))
@@ -395,63 +384,31 @@ impl Library {
         Ok(Library { connection })
     }
 
-    /// A missing scope preserves unrestricted access for standalone CLI libraries.
-    /// An empty selection is distinct: no books are accessible.
-    pub fn mcp_scope(&self) -> Result<Option<(String, Vec<i64>)>> {
-        use rusqlite::OptionalExtension;
-        let filter = self
-            .connection
-            .query_row("SELECT filter FROM mcp_scope", [], |row| row.get(0))
-            .optional()
+    /// Opens an existing library without schema changes, respecting legacy MCP selections.
+    pub fn open_mcp(path: &str) -> Result<Library> {
+        let connection = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).stored()?;
+        let legacy: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_scope')",
+                [],
+                |row| row.get(0),
+            )
             .stored()?;
-        let Some(filter) = filter else { return Ok(None) };
-        let mut statement = self
-            .connection
-            .prepare("SELECT document_id FROM mcp_books ORDER BY document_id")
-            .stored()?;
-        let ids = statement
-            .query_map([], |row| row.get(0))
-            .stored()?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .stored()?;
-        Ok(Some((filter, ids)))
-    }
-
-    /// Replace the entire allowance atomically. Only the native host can set it.
-    pub fn set_mcp_scope(&mut self, scope: Option<(&str, &[i64])>) -> Result<()> {
-        let tx = self.connection.transaction().stored()?;
-        tx.execute_batch("DELETE FROM mcp_books; DELETE FROM mcp_scope;")
-            .stored()?;
-        if let Some((filter, ids)) = scope {
-            tx.execute("INSERT INTO mcp_scope VALUES (1, ?1)", [filter]).stored()?;
-            for id in ids {
-                tx.execute("INSERT INTO mcp_books VALUES (?1)", [id]).stored()?;
-            }
-        }
-        tx.commit().stored()
-    }
-
-    /// Open a new connection per MCP request. Shadow all content tables on
-    /// restricted connections so even direct section reads and ranked search
-    /// apply the allowance in SQL, before LIMIT. Browser/CLI connections are unaffected.
-    pub fn open_mcp(path: &str, writing: bool) -> Result<Library> {
-        let library = Self::open(path)?;
-        let restricted: bool = library
-            .connection
-            .query_row("SELECT EXISTS(SELECT 1 FROM mcp_scope)", [], |row| row.get(0))
-            .stored()?;
-        if restricted {
-            if writing {
-                return Err(Error::new("Filtered MCP access is read-only"));
-            }
-            library.connection.execute_batch(
+        if legacy
+            && connection
+                .query_row("SELECT EXISTS(SELECT 1 FROM mcp_scope)", [], |row| {
+                    row.get::<_, bool>(0)
+                })
+                .stored()?
+        {
+            connection.execute_batch(
                 "CREATE TEMP VIEW documents AS SELECT * FROM main.documents WHERE id IN (SELECT document_id FROM main.mcp_books);
                  CREATE TEMP VIEW sections AS SELECT * FROM main.sections WHERE document_id IN (SELECT document_id FROM main.mcp_books);
-                 CREATE TEMP VIEW assets AS SELECT * FROM main.assets WHERE document_id IN (SELECT document_id FROM main.mcp_books);
-                 PRAGMA query_only = ON;"
+                 CREATE TEMP VIEW assets AS SELECT * FROM main.assets WHERE document_id IN (SELECT document_id FROM main.mcp_books);"
             ).stored()?;
         }
-        Ok(library)
+        connection.execute_batch("PRAGMA query_only = ON").stored()?;
+        Ok(Library { connection })
     }
 
     /// Fetches `source` and stores the resulting document according to `into`,
@@ -572,10 +529,6 @@ impl Library {
     /// replaces the `missing` list. Used directly by clients that run fetching
     /// and storage in separate workers.
     pub fn store_missing_read(&mut self, id: i64, document: &Document) -> Result<()> {
-        // Read the stored document inside an IMMEDIATE write transaction so no
-        // concurrent writer can interleave between reading and updating. A
-        // deferred transaction that upgrades mid-flight would fail with
-        // SQLITE_BUSY instead of waiting for the other writer to commit.
         let transaction =
             rusqlite::Transaction::new_unchecked(&self.connection, rusqlite::TransactionBehavior::Immediate)
                 .stored()?;
@@ -845,7 +798,6 @@ mod tests {
         assert_eq!(error.cause, "None of the pages could be read");
         assert!(library.documents().unwrap().is_empty());
 
-        // A document containing only empty missing-page placeholders must not be stored either.
         let gone = "https://example.com/gone";
         let only_missing = Document {
             sections: vec![Section {
@@ -925,6 +877,48 @@ mod tests {
     }
 
     #[test]
+    fn mcp_never_creates_or_changes_a_library_and_honors_old_selections() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("books.sqlite");
+        let path = file.to_str().unwrap();
+        assert!(Library::open_mcp(path).is_err());
+        assert!(!file.exists());
+        let mut library = Library::open(path).unwrap();
+        let details = Details::default();
+        let mut add = || {
+            library
+                .store(&two_chapters().0, FetchInto::NewDocument(&details), "null")
+                .unwrap()
+        };
+        let hidden = add();
+        let allowed = add();
+        let mut reader = Library::open_mcp(path).unwrap();
+        assert_eq!(reader.documents().unwrap().len(), 2);
+        assert!(reader.delete_document(allowed).is_err());
+        assert!(reader.update_details(allowed, &details).is_err());
+        drop(reader);
+        library
+            .connection
+            .execute_batch(
+                "CREATE TABLE mcp_scope (filter TEXT);
+             CREATE TABLE mcp_books (document_id INTEGER PRIMARY KEY);
+             INSERT INTO mcp_scope VALUES ('');",
+            )
+            .unwrap();
+        assert!(Library::open_mcp(path).unwrap().documents().unwrap().is_empty());
+        library
+            .connection
+            .execute("INSERT INTO mcp_books VALUES (?)", [allowed])
+            .unwrap();
+        let reader = Library::open_mcp(path).unwrap();
+        assert_eq!(reader.documents().unwrap().len(), 1);
+        assert!(reader.section(hidden, 1).is_err());
+        assert_eq!(reader.section(allowed, 2).unwrap().title, "Under One");
+        assert_eq!(reader.search("chapter", 1).unwrap()[0].document_id, allowed);
+        assert_eq!(library.documents().unwrap().len(), 2);
+    }
+
+    #[test]
     fn a_new_document_is_what_its_source_says_where_the_user_says_nothing() {
         let mut library = Library::open(":memory:").unwrap();
         let progress: Arc<dyn ProgressTracker> = Arc::new(NullTracker);
@@ -992,7 +986,6 @@ mod tests {
         assert_eq!(library.summary(id).unwrap().missing.len(), 1);
         assert!(library.read_missing(id, &source, &progress).unwrap().is_empty());
         assert!(library.summary(id).unwrap().missing.is_empty());
-        // AI reservations recorded during the initial fetch are preserved after retrying missing items.
         assert_eq!(library.summary(id).unwrap().reserved, reserved);
         assert_eq!(library.document(id).unwrap().reserved, reserved);
         assert_eq!(plain_text(&library.section(id, 3).unwrap().blocks), "Now here.");
@@ -1020,7 +1013,6 @@ mod tests {
             .unwrap();
         let sections = rows(&library, "sections", "title");
         let assets = rows(&library, "assets", "path");
-        // Records which sections are overwritten
         library
             .connection
             .execute_batch(
@@ -1033,7 +1025,6 @@ mod tests {
 
         library.read_missing(id, &source, &progress).unwrap();
 
-        // Only the second chapter's row
         let written: Vec<i64> = library
             .connection
             .prepare("SELECT display_order FROM written")
@@ -1120,12 +1111,10 @@ mod tests {
             found(&library, "torch"),
             [hit("Learn by Doing", "We work with Py[Torch] at the café.")]
         );
-        // Case and accents are ignored
         assert_eq!(
             found(&library, "CAFE"),
             [hit("Learn by Doing", "We work with PyTorch at the [café].")]
         );
-        // Words in an image's alt description are indexed and excerpted too
         assert_eq!(
             found(&library, "weighted groups"),
             [hit(
@@ -1133,7 +1122,6 @@ mod tests {
                 "Arrays, then tensors. A diagram of four [weighted] [groups]"
             )]
         );
-        // Every word is required, and the section with the match nearest its start comes first
         assert_eq!(found(&library, "torch tensor"), []);
         assert_eq!(
             found(&library, "learn"),
@@ -1145,7 +1133,6 @@ mod tests {
                 ),
             ]
         );
-        // Matches in the text only: the section with the earlier match comes first
         assert_eq!(
             found(&library, "the"),
             [
@@ -1156,7 +1143,6 @@ mod tests {
                 hit("Learn by Doing", "We work with PyTorch at [the] café."),
             ]
         );
-        // Too short to match anything by itself
         assert_eq!(found(&library, "py"), []);
         assert_eq!(library.search("then", 10).unwrap()[0].display_order, 2);
     }
@@ -1189,12 +1175,10 @@ mod tests {
             .unwrap();
         assert_eq!(found(&library, "second").len(), 1);
 
-        // After the missing items are read again
         library.read_missing(id, &two_chapters(), &progress).unwrap();
         assert_eq!(found(&library, "second"), []);
         assert_eq!(found(&library, "now here")[0].1, "Two");
 
-        // After the document is renamed
         let details = Details {
             title: "Renamed".to_string(),
             ..library.summary(id).unwrap().details
@@ -1202,7 +1186,6 @@ mod tests {
         library.update_details(id, &details).unwrap();
         assert_eq!(found(&library, "now here")[0].0, "Renamed");
 
-        // After the document is replaced by a new fetch
         library
             .fetch(&notes(), FetchInto::Replacing(id), "null", &progress)
             .unwrap();
@@ -1226,11 +1209,11 @@ mod tests {
 
     #[test]
     fn a_timestamp_gives_its_utc_date() {
-        let date = date_of(1_795_824_000); // 2026-11-28 00:00:00 UTC
+        let date = date_of(1_795_824_000);
         assert_eq!((date.year, date.month, date.day), (2026, 11, 28));
-        let date = date_of(951_782_399); // 2000-02-28 23:59:59 UTC
+        let date = date_of(951_782_399);
         assert_eq!((date.year, date.month, date.day), (2000, 2, 28));
-        let date = date_of(951_782_400 + 86_400); // 2000-03-01
+        let date = date_of(951_782_400 + 86_400);
         assert_eq!((date.year, date.month, date.day), (2000, 3, 1));
         let date = date_of(0);
         assert_eq!((date.year, date.month, date.day), (1970, 1, 1));

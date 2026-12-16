@@ -1,6 +1,6 @@
 # rknit
 
-`rknit` is ReadKnit's command-line tool, Model Context Protocol (MCP) server, and Chrome native messaging host. By default, CLI commands and MCP tools fetch pages over direct HTTP without browser cookies.
+`rknit` is ReadKnit's command-line tool, Model Context Protocol (MCP) server, and Chrome native messaging host. By default, CLI commands fetch pages over direct HTTP without browser cookies.
 
 ## Install
 
@@ -27,7 +27,7 @@ cargo install rknit
 | `retry <id>` | Retries missing pages and images for a book |
 | `refetch <id>` | Re-fetches a book from its recorded source and replaces its content |
 | `mcp` | Runs the MCP server over stdio for AI assistants |
-| `share --extension ID` | Installs the native messaging host for Chrome, `--browser` (`chromium`, `edge`, `brave`), or `--into DIR` so the Chrome extension can share your local library (macOS and Linux) |
+| `share --extension ID` | Installs the native messaging host for Chrome, `--browser` (`chromium`, `edge`, `brave`), or `--into DIR` so Chrome can answer read-only MCP requests (macOS and Linux) |
 | `browser-host` | Native messaging host launched by the browser after `rknit share` |
 
 Run `rknit help <command>` for full options.
@@ -40,7 +40,7 @@ rknit export 1 --epub rust-book.epub
 
 For a book with a scripted sidebar, try the book's home page or a chapter. Discovery reads inline links, HTML fallbacks in `<noscript>`, same-origin contents frames and links marked `rel="contents"` or `rel="toc"`, feeds, and sitemaps. If a site requires JavaScript, open the page in [ReadKnit for Chrome](https://github.com/ReadKnit/chrome-extension) or try the experimental `render-probe` feature on macOS or Linux.
 
-Build from source with `cargo build -p rknit --features render-probe` to enable `--render` for `toc`, `fetch`, `retry` and `refetch`. These commands use an installed Chrome or Chromium in a temporary profile when you pass the flag. Set `READKNIT_BROWSER` to its absolute executable path if discovery fails. `fetch --render --jobs 2` allows two chapter tabs at once. The default is four. Each tab waits one second after load and can miss later changes. Images and MCP still use direct HTTP.
+Build from source with `cargo build -p rknit --features render-probe` to enable `--render` for `toc`, `fetch`, `retry` and `refetch`. These commands use an installed Chrome or Chromium in a temporary profile when you pass the flag. Set `READKNIT_BROWSER` to its absolute executable path if discovery fails. `fetch --render --jobs 2` allows two chapter tabs at once. The default is four. Each tab waits one second after load and can miss later changes. Images still use direct HTTP.
 
 Pass the flag each time. Use `retry --render ID` for missing chapters. If a chapter was saved with only a loading message, `refetch --render --strict ID` rebuilds the book and leaves the original in place on a reported failure. Check the resulting text with `read`. A successful extraction can still be incomplete.
 
@@ -50,39 +50,35 @@ Command output is printed to `stdout` (pass `--json` for structured JSON), and f
 
 ## Library Path
 
-`rknit` uses `--library FILE` first, then a nonempty `READKNIT_LIBRARY`. With neither set, the CLI, MCP server and `share` use the same rules.
+`rknit` uses `--library FILE` first, then a nonempty `READKNIT_LIBRARY`. With neither set, the CLI and file-based MCP server use the same rules.
 
 - **macOS** uses `$HOME/Library/Application Support/org.ahmed.ReadKnitApp/library.sqlite`.
 - **Linux** keeps using that file if it already exists. New libraries use `$XDG_DATA_HOME/readknit/library.sqlite`. If `XDG_DATA_HOME` is unset, empty or relative, the location is `$HOME/.local/share/readknit/library.sqlite`.
 
-`rknit share` records the absolute path at registration. Run it again if you change libraries.
-
 ## MCP Server (`rknit mcp`)
 
-`rknit mcp` runs a Model Context Protocol server over stdio, allowing AI assistants to discover tables of contents, fetch books, search and read sections, and export books.
+The server exposes four read-only tools over stdio. Use `list_documents` to find book IDs, `get_document` for a nested outline, `read_section` for one section as Markdown, and `search` for ranked matches. Fetch, edit, delete, retry and export remain CLI commands.
 
-**Tools:** `discover_toc`, `fetch`, `list_documents`, `get_document`, `read_section`, `search`, `update_details`, `delete_document`, `list_tokenizers`, `export`, `retry_missing`, and `refetch`.
+### Chrome library
 
-### Access from a shared library
-
-The Chrome extension can set an access list in the library file. Each MCP request checks the current list, including requests by document ID and exports. A filtered selection is read-only. An empty selection pauses access to books. The selection contains document IDs and includes subsequent edits to those books. New books require a new selection. Libraries without a scope retain full access.
-
-Use the same updated binary for the browser host and all MCP servers. Restart older servers before sharing, as they do not enforce this setting. It applies to all MCP clients of this file. Direct CLI and file access remain unrestricted.
-
-Example MCP client configuration:
+On macOS or Linux, run `rknit share --extension ID` with the ID shown in the extension’s **Settings → MCP**. Enable read-only access there. Use the profile ID in the displayed command to configure your client.
 
 ```json
 {
   "mcpServers": {
     "readknit": {
       "command": "rknit",
-      "args": ["--library", "/path/to/library.sqlite", "mcp"]
+      "args": ["mcp", "--chrome", "PROFILE"]
     }
   }
 }
 ```
 
-`rknit mcp` fetches pages over direct HTTP without cookies. To give an assistant access to books fetched behind browser logins, connect the Chrome extension to your local library from Settings → MCP (`rknit share`).
+Chrome answers each request while the browser is running and sharing is enabled. Local processes running under your account can read all books in that profile while sharing is on. The native host relays requests over a private Unix socket. Books stay in Chrome. Disabling access stops new reads. A disconnected profile returns an error and never falls back to a file.
+
+### Local file
+
+Run `rknit --library /path/to/library.sqlite mcp` to read an existing SQLite library, or omit `--library` to use the path rules above. The server opens the file read-only and honors any existing MCP access list. Books moved by an older extension remain in that file. Restart older servers to pick up the read-only tool set.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Export Plugins (`rknit-plugins`)
 
-Every ReadKnit export format is a plugin implementing the contract defined in [rknit-api](https://github.com/ReadKnit/rknit/tree/main/core/api). Rust clients (`rknit` CLI, MCP server, Swift bindings) use the built-in plugins in this crate; the Chrome extension ships the same ten formats in JavaScript from [ReadKnit/js-plugins](https://github.com/ReadKnit/js-plugins).
+Every ReadKnit export format is a plugin implementing the contract defined in [rknit-api](https://github.com/ReadKnit/rknit/tree/main/core/api). The `rknit` CLI uses the built-in plugins in this crate; the Chrome extension ships the same ten formats in JavaScript from [ReadKnit/js-plugins](https://github.com/ReadKnit/js-plugins).
 
 ## Built-In Formats
 

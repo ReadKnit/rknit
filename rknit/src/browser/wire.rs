@@ -1,111 +1,113 @@
-//! Native messaging wire format between the browser extension and the host.
-//! Browsers exchange length-prefixed JSON messages capped at 1 MB from a host,
-//! so arbitrary-size payloads are split into `{id, data, more}` frames where
-//! `data` is base64-encoded and `more` is `false` on the final frame. Each
-//! payload consists of a JSON header followed by binary image attachments
-//! (omitted from the JSON), with every part prefixed by its 4-byte big-endian
-//! length.
-
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
+use crate::mcp::Query;
 use rknit_core::contract::{Error, Result};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::fs::{self, DirBuilder};
 use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
 
-/// Payload bytes per frame. After base64 encoding and JSON wrapping, each
-/// frame stays well under the browser's 1 MB host-to-extension message limit.
-pub const FRAME_BYTES: usize = 512 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_QUERY: usize = 512 * 1024;
+const OFFLINE: &str = "Open Chrome and enable ReadKnit in Settings → MCP for this profile.";
 
-/// One native messaging message: a part of the payload that `id` identifies.
-#[derive(Serialize, Deserialize)]
-pub struct Frame {
-    pub id: u64,
-    data: String,
-    pub more: bool,
-}
-
-impl Frame {
-    /// Returns the payload bytes the frame carries.
-    pub fn bytes(&self) -> Result<Vec<u8>> {
-        BASE64.decode(&self.data).map_err(|problem| not_the_protocol(&problem))
+fn socket(profile: &str) -> Result<PathBuf> {
+    if profile.len() != 32 || !profile.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::new("Invalid Chrome profile ID"));
     }
-}
-
-fn not_the_protocol(problem: &dyn std::fmt::Display) -> Error {
-    Error::new(format!("The browser sent an invalid ReadKnit message: {}", problem))
-}
-
-/// Reads the next native-messaging frame (4-byte native-endian length followed
-/// by JSON) from `input`. Returns `None` once the browser closes the pipe.
-pub fn read_frame(input: &mut dyn Read) -> Result<Option<Frame>> {
-    let mut length = [0; 4];
-    match input.read_exact(&mut length) {
-        Err(ended) if ended.kind() == ErrorKind::UnexpectedEof => return Ok(None),
-        read => read?,
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| Error::new("HOME is unset"))?);
+    let dir = home.join(".readknit-mcp");
+    match DirBuilder::new().mode(0o700).create(&dir) {
+        Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e.into()),
+        _ => {}
     }
-    let mut message = vec![0; u32::from_ne_bytes(length) as usize];
-    input.read_exact(&mut message)?;
-    serde_json::from_slice(&message)
-        .map(Some)
-        .map_err(|problem| not_the_protocol(&problem))
+    let meta = dir.symlink_metadata()?;
+    if !meta.is_dir() || meta.mode() & 0o077 != 0 || meta.uid() != home.metadata()?.uid() {
+        return Err(Error::new("The MCP socket directory must be private to your account"));
+    }
+    Ok(dir.join(profile))
 }
 
-/// Writes `payload` to `output` as the frames of `id`, each as a message in
-/// the form a browser reads.
-pub fn write_frames(output: &mut dyn Write, id: u64, payload: &[u8]) -> Result<()> {
-    let mut parts = payload.chunks(FRAME_BYTES).peekable();
-    // A payload is never empty: it starts with its head's length.
-    while let Some(part) = parts.next() {
-        let frame = Frame {
-            id,
-            data: BASE64.encode(part),
-            more: parts.peek().is_some(),
-        };
-        let message = serde_json::to_vec(&frame).map_err(|problem| Error::new(problem.to_string()))?;
-        output.write_all(&(message.len() as u32).to_ne_bytes())?;
-        output.write_all(&message)?;
+fn invalid(e: impl std::fmt::Display) -> Error {
+    Error::new(format!("Invalid MCP bridge message: {e}"))
+}
+
+fn read(input: &mut dyn Read, max: usize) -> Result<Value> {
+    let mut size = [0; 4];
+    input.read_exact(&mut size)?;
+    let length = u32::from_ne_bytes(size) as usize;
+    if length > max {
+        return Err(invalid("message too large"));
     }
-    output.flush()?;
+    let mut data = vec![0; length];
+    input.read_exact(&mut data)?;
+    serde_json::from_slice(&data).map_err(invalid)
+}
+
+fn write(out: &mut dyn Write, message: &Value) -> Result<()> {
+    let bytes = message.to_string();
+    out.write_all(&(bytes.len() as u32).to_ne_bytes())?;
+    out.write_all(bytes.as_bytes())?;
+    out.flush()?;
     Ok(())
 }
 
-/// A request or a response: its JSON, and the images of the document it
-/// carries. The images are in the order of the document's assets, whose
-/// `data` the JSON leaves empty.
-pub struct Payload {
-    pub head: Value,
-    pub images: Vec<Vec<u8>>,
+pub fn request(profile: &str, query: &Query) -> Result<Value> {
+    let mut client = UnixStream::connect(socket(profile)?).map_err(|_| Error::new(OFFLINE))?;
+    client.set_read_timeout(Some(TIMEOUT))?;
+    client.set_write_timeout(Some(TIMEOUT))?;
+    let query = json!(query);
+    if query.to_string().len() > MAX_QUERY {
+        return Err(invalid("query too large"));
+    }
+    write(&mut client, &query)?;
+    let answer = read(&mut client, 64 * 1024 * 1024)?;
+    if let Some(message) = answer["error"].as_str() {
+        return Err(Error::new(message));
+    }
+    answer.get("result").cloned().ok_or_else(|| invalid("missing result"))
 }
 
-impl Payload {
-    pub fn encode(&self) -> Vec<u8> {
-        let head = self.head.to_string().into_bytes();
-        let mut bytes = vec![];
-        for part in std::iter::once(&head).chain(&self.images) {
-            bytes.extend((part.len() as u32).to_be_bytes());
-            bytes.extend(part);
+fn relay(mut client: UnixStream, id: u64, replies: &mpsc::Receiver<Value>) -> Result<()> {
+    client.set_read_timeout(Some(TIMEOUT))?;
+    client.set_write_timeout(Some(TIMEOUT))?;
+    let query: Query = serde_json::from_value(read(&mut client, MAX_QUERY)?).map_err(invalid)?;
+    write(&mut std::io::stdout(), &json!({ "id": id, "query": query }))?;
+    loop {
+        let response = replies.recv_timeout(TIMEOUT).map_err(invalid)?;
+        if response["id"] == id {
+            return write(&mut client, &response);
         }
-        bytes
-    }
-
-    pub fn decode(bytes: &[u8]) -> Result<Payload> {
-        let cut_short = || not_the_protocol(&"truncated payload");
-        let (head, mut rest) = part_of(bytes).ok_or_else(cut_short)?;
-        let head = serde_json::from_slice(head).map_err(|problem| not_the_protocol(&problem))?;
-        let mut images = vec![];
-        while !rest.is_empty() {
-            let (image, after) = part_of(rest).ok_or_else(cut_short)?;
-            images.push(image.to_vec());
-            rest = after;
-        }
-        Ok(Payload { head, images })
     }
 }
 
-/// Splits `bytes` into its first length-prefixed part (without the length)
-/// and the rest. Returns `None` when `bytes` ends before the part does.
-fn part_of(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
-    let (length, after) = bytes.split_first_chunk::<4>()?;
-    after.split_at_checked(u32::from_be_bytes(*length) as usize)
+pub fn serve() -> Result<()> {
+    let mut input = std::io::stdin().lock();
+    let hello = read(&mut input, 1024)?;
+    let path = socket(hello["profile"].as_str().unwrap_or_default())?;
+    if path.symlink_metadata().is_ok_and(|meta| meta.file_type().is_socket())
+        && matches!(UnixStream::connect(&path), Err(e) if e.kind() == ErrorKind::ConnectionRefused)
+    {
+        fs::remove_file(&path)?;
+    }
+    let listener = UnixListener::bind(&path)?;
+    let (send, replies) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        for (index, client) in listener.incoming().enumerate() {
+            let Ok(client) = client else { break };
+            if let Err(error) = relay(client, index as u64 + 1, &replies) {
+                eprintln!("{}", error.cause);
+            }
+        }
+    });
+    write(&mut std::io::stdout(), &json!({ "ready": true }))?;
+    while let Ok(response) = read(&mut input, 64 * 1024 * 1024) {
+        if send.send(response).is_err() {
+            break;
+        }
+    }
+    fs::remove_file(path)?;
+    Ok(())
 }

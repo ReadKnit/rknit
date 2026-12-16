@@ -1,7 +1,7 @@
 //! `rknit`: the ReadKnit command-line tool. Each subcommand delegates
 //! directly to `rknit-core`, adding only argument parsing, progress output on
 //! stderr, and formatted results on stdout. `rknit mcp` exposes the library
-//! over the Model Context Protocol (`mcp`), and `rknit browser-host` serves it
+//! over the Model Context Protocol (`mcp`), and `rknit browser-host` relays reads
 //! to the browser extension (`browser`) once installed via `rknit share`.
 
 mod browser;
@@ -196,9 +196,13 @@ enum Command {
         strict: bool,
     },
     /// Start a Model Context Protocol (MCP) server over stdio for AI assistants
-    Mcp,
+    Mcp {
+        /// Query a running Chrome profile using the ID shown in Settings → MCP
+        #[arg(long, value_name = "PROFILE", conflicts_with = "library")]
+        chrome: Option<String>,
+    },
     /// Install the native messaging host so the ReadKnit browser extension can
-    /// share this library on macOS or Linux once sharing is enabled in Settings
+    /// answer read-only MCP calls on macOS or Linux
     Share {
         /// Browser extension ID (32 lowercase letters a-p, shown in the
         /// extension's Settings and on the browser's extensions page)
@@ -211,7 +215,7 @@ enum Command {
         #[arg(long, value_name = "FOLDER", conflicts_with = "browser")]
         into: Option<PathBuf>,
     },
-    /// Serve the library to a browser extension over native messaging until
+    /// Relay read requests to a browser extension over native messaging until
     /// the connection closes (invoked by the host installed by `share`)
     BrowserHost,
 }
@@ -405,8 +409,6 @@ impl ExportFormat {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    // Stdout is not locked for the whole command, because `rknit mcp` writes
-    // to it from another thread.
     match run(cli, Arc::new(DefaultDownloader), &mut std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -436,7 +438,6 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
         },
     });
     let Cli { library, command, .. } = cli;
-    // Resolve the library path: explicit `--library` flag, or the shared default.
     let library_path = || match &library {
         Some(path) => Ok(path.clone()),
         None => Library::shared_path(),
@@ -570,7 +571,13 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
             let missing = followed(strict, |progress| library.read_missing(id, &source, progress))?;
             write_missing(out, &missing)
         }
-        Command::Mcp => mcp::serve(library_path()?, downloader).map_err(Error::new),
+        Command::Mcp { chrome } => {
+            let source = match chrome {
+                Some(id) => mcp::Source::Chrome(id),
+                None => mcp::Source::File(library_path()?),
+            };
+            mcp::serve(source).map_err(Error::new)
+        }
         Command::Share {
             extensions,
             browser,
@@ -580,17 +587,11 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
                 Some(folder) => folder,
                 None => browser::hosts_folder(browser.as_deref().unwrap_or("chrome"))?,
             };
-            let library = library_path()?;
-            let manifest = browser::install(&folder, &std::env::current_exe()?, &library, &extensions)?;
-            writeln!(
-                out,
-                "Installed native messaging host at {} for library {}",
-                manifest.display(),
-                library
-            )?;
+            let manifest = browser::install(&folder, &std::env::current_exe()?, &extensions)?;
+            writeln!(out, "Installed native messaging host at {}", manifest.display())?;
             Ok(())
         }
-        Command::BrowserHost => browser::serve(&library_path()?, &mut std::io::stdin().lock(), out),
+        Command::BrowserHost => browser::serve(),
         Command::Refetch { id, strict, .. } => {
             let mut library = open()?;
             let summary = library.summary(id)?;
@@ -716,7 +717,6 @@ fn show(library: &Library, id: i64, json: bool, out: &mut dyn Write) -> Result<(
         ("Language", details.lang_code.clone()),
         ("Description", details.description.clone()),
     ];
-    // Books stored before origins were recorded have no source metadata.
     if let Ok(origin) = Origin::of(&summary.source) {
         lines.push(("From", origin.address));
         lines.push(("Pages", format!("{} ({})", origin.toc_label, origin.toc)));
@@ -894,7 +894,6 @@ fn export_book(
     let chunks = build_chunk_config(&export);
     let (format, file) = export.format.asked();
 
-    // Pass CLI settings to the built-in plugins; load a custom tokenizer only for chunks.
     let css = match &export.css {
         Some(css) => {
             std::fs::read_to_string(css).map_err(|e| Error::new(format!("Could not read stylesheet {}: {}", css, e)))?

@@ -2,7 +2,7 @@
 //! from its per-user manifest directory, restricted to the extension IDs
 //! listed in the manifest. Because manifests cannot pass command-line
 //! arguments directly, this installer writes a wrapper script alongside the
-//! manifest that invokes `rknit` with `--library` and `browser-host`.
+//! manifest that invokes `rknit` with `browser-host`.
 
 use rknit_core::contract::{Error, Result};
 use serde_json::json;
@@ -55,25 +55,23 @@ fn is_extension_id(id: &str) -> bool {
 }
 
 /// Installs the native messaging host in `folder` for the given `extensions`.
-/// Writes a wrapper script that invokes `program` (`rknit`) with `library` and
+/// Writes a wrapper script that invokes `program` (`rknit`) with
 /// `browser-host`, along with the browser manifest pointing to that script.
 /// Reinstalling overwrites any previous installation. Returns the manifest path.
-pub fn install(folder: &Path, program: &Path, library: &str, extensions: &[String]) -> Result<PathBuf> {
+pub fn install(folder: &Path, program: &Path, extensions: &[String]) -> Result<PathBuf> {
     if let Some(other) = extensions.iter().find(|id| !is_extension_id(id)) {
         return Err(Error::new(format!(
             "{} is not a valid extension id: expected 32 lowercase letters (a–p), as shown in the extension's Settings and on the browser's extensions page",
             other
         )));
     }
-    let library = std::path::absolute(library)?;
     std::fs::create_dir_all(folder)?;
     let script = folder.join(format!("{}.sh", HOST_NAME));
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\n# Written by `rknit share`: the browser runs it for the ReadKnit extension\nexec {} --library {} browser-host\n",
-            quoted(&program.to_string_lossy()),
-            quoted(&library.to_string_lossy())
+            "#!/bin/sh\n# Written by `rknit share`: the browser runs it for the ReadKnit extension\nexec {} browser-host\n",
+            quoted(&program.to_string_lossy())
         ),
     )?;
     #[cfg(unix)]
@@ -92,7 +90,7 @@ pub fn install(folder: &Path, program: &Path, library: &str, extensions: &[Strin
             "{:#}\n",
             json!({
                 "name": HOST_NAME,
-                "description": "ReadKnit's library on this computer, for the ReadKnit extension",
+                "description": "ReadKnit read-only MCP bridge",
                 "path": script,
                 "type": "stdio",
                 "allowed_origins": origins,

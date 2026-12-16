@@ -16,7 +16,7 @@ const JSDELIVR_HOST: &str = "cdn.jsdelivr.net";
 /// A curated tokenizer choice presented to users by embedding model family.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenizerPreset {
-    /// Short identifier passed to the CLI, the MCP server, or a binding
+    /// Short identifier passed to the CLI or a binding
     /// (`"heuristic"`, `"cl100k_base"`, `"o200k_base"`, `"bge-m3"`,
     /// `"voyage-3"`, ...).
     pub id: String,
@@ -273,8 +273,6 @@ pub fn resolve_tokenizer_spec(spec: &str) -> Result<ResolvedTokenizer> {
             .into_iter()
             .filter(|mirror| mirror != trimmed)
             .collect();
-        // Two URLs may share a name (for example, different revisions of one Hugging Face repo or
-        // different hosts with the same file name), but must never share a cache file
         let digest = fnv1a_hex(trimmed.as_bytes());
         return Ok(ResolvedTokenizer::Remote {
             cache_file: cache_filename(&format!("{}-{}", name, &digest[..8]), format),
@@ -467,8 +465,6 @@ fn load(
                     e
                 ))
             })?;
-            // The file is written under a temporary name and then moved into place, so an
-            // interrupted write never leaves a partial file where the cache expects a complete one
             let partial = dir.join(format!("{}.{}.part", cache_file, std::process::id()));
             std::fs::write(&partial, &bytes)
                 .and_then(|_| std::fs::rename(&partial, &cached_path))
@@ -531,8 +527,6 @@ mod tests {
         }
         assert!(resolve_tokenizer_spec("not a valid spec!").is_err());
 
-        // Two Hugging Face files, both named `tokenizer.json`, are distinguished and cached
-        // separately
         let hf_url = |repo: &str| format!("https://huggingface.co/{}/resolve/main/tokenizer.json", repo);
         let cached = |spec: &str| match resolve_tokenizer_spec(spec).unwrap() {
             ResolvedTokenizer::Remote { name, cache_file, .. } => (name, cache_file),
@@ -546,7 +540,6 @@ mod tests {
         let (mirror_name, _) = cached(&tiktoken_urls("cl100k_base")[0]);
         assert_eq!(mirror_name, "cl100k_base");
 
-        // Falls back to secondary mirror if the primary URL fails
         let mut attempts = 0usize;
         let loaded = load_spec_uncached("cl100k_base", |_url| {
             attempts += 1;
@@ -575,7 +568,6 @@ mod tests {
                 .unwrap_or_default()
         };
 
-        // No mirror responds: the error states the reason for each, and nothing is cached
         let mut asked = Vec::new();
         let failed = cache
             .load_or_download("cl100k_base", |url| {
@@ -599,7 +591,6 @@ mod tests {
         assert!(failed.is_transient());
         assert!(kept().is_empty());
 
-        // Downloaded once, cached under its own name only, and read from the cache afterwards
         let (loaded, path) = cache
             .load_or_download("cl100k_base", |_url| Ok(b"IQ== 0\nIg== 1\n".to_vec()))
             .unwrap();

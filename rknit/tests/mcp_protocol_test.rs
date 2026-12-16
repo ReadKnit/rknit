@@ -21,6 +21,7 @@ impl Client {
     /// Starts the server on a new library and initializes the protocol.
     fn start() -> Client {
         let folder = TempDir::new().unwrap();
+        rknit_core::Library::open(folder.path().join("library.sqlite").to_str().unwrap()).unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_rknit"))
             .arg("--library")
             .arg(folder.path().join("library.sqlite"))
@@ -92,32 +93,11 @@ fn the_server_lists_its_tools_and_answers_a_call_over_stdio() {
     let tools = listed["tools"].as_array().unwrap();
     let mut names: Vec<&str> = tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
     names.sort();
-    assert_eq!(
-        names,
-        [
-            "delete_document",
-            "discover_toc",
-            "export",
-            "fetch",
-            "get_document",
-            "list_documents",
-            "list_tokenizers",
-            "read_section",
-            "refetch",
-            "retry_missing",
-            "search",
-            "update_details",
-        ]
-    );
+    assert_eq!(names, ["get_document", "list_documents", "read_section", "search"]);
     for tool in tools {
-        assert!(tool["description"].as_str().unwrap().len() > 80, "{}", tool);
-        assert_eq!(tool["inputSchema"]["type"], "object", "{}", tool);
+        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+        assert_eq!(tool["inputSchema"]["type"], "object");
     }
-    let fetch = tools.iter().find(|tool| tool["name"] == "fetch").unwrap();
-    assert!(fetch["inputSchema"]["properties"]["urls"]["description"]
-        .as_str()
-        .unwrap()
-        .contains("reading order"));
 
     let books = client.ask("tools/call", json!({ "name": "list_documents", "arguments": {} }));
     assert_eq!(books["content"], json!([{ "type": "text", "text": "[]" }]));

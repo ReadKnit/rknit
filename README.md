@@ -59,7 +59,7 @@ Only fetch content you are permitted to read and use.
 | `rknit` | this repository | CLI, MCP server (`rknit mcp`), and Chrome native messaging host (`rknit browser-host`) |
 | Chrome extension | [ReadKnit/chrome-extension](https://github.com/ReadKnit/chrome-extension) | The engine in WebAssembly, using your browser session |
 
-The CLI and MCP server use the same library selection rules. The Chrome extension keeps its own library unless you connect it with `rknit share` and enable sharing in Settings → MCP. Run `rknit share` again if you change the library file.
+The MCP server reads an existing local library or answers requests through a running Chrome profile. Chrome keeps its own database. See [MCP setup](rknit/README.md#mcp-server-rknit-mcp).
 
 ## Build from Source
 
@@ -88,7 +88,7 @@ To try a site directly, use `target/debug/rknit toc --render URL` or `target/deb
 
 This experiment launches an installed Chrome or Chromium with a temporary profile. It checks `PATH` and, on macOS, `/Applications`. Set `READKNIT_BROWSER` to the full executable path to override discovery. The CLI never downloads a browser or uses your usual sign-ins.
 
-The probe uses one browser per command. `fetch --render` opens up to four chapter tabs at once by default. Use `--jobs N` to change the limit or `--jobs 1` to fetch sequentially. Each tab waits one second after loading, so slower pages may still be incomplete. Images, feeds, sitemaps and MCP still use direct HTTP.
+The probe uses one browser per command. `fetch --render` opens up to four chapter tabs at once by default. Use `--jobs N` to change the limit or `--jobs 1` to fetch sequentially. Each tab waits one second after loading, so slower pages may still be incomplete. Images, feeds and sitemaps still use direct HTTP.
 
 The book does not record the rendering option. Pass `--render` again to recover missing chapters with `rknit retry --render ID` or rebuild the book with `rknit refetch --render --strict ID`. A saved loading message counts as a downloaded page, so only a refetch will replace it. `--strict` stops on download or extraction errors but cannot guarantee that every chapter is complete.
 
@@ -96,7 +96,7 @@ The book does not record the rendering option. Pass `--render` again to recover 
 
 Some sites respond with a verification page even when the URL opens normally in your browser. The CLI reports recognized challenges separately from ordinary HTTP 403 and 429 errors. It skips automatic retries for these challenges. During a book fetch, a rate limit with `Retry-After` pauses further downloads from the same origin. If the delay exceeds 60 seconds, the fetch skips the remaining requests to that origin. You can retry missing pages later.
 
-If you can view the page in your usual Chrome session, fetch it with [ReadKnit for Chrome](https://github.com/ReadKnit/chrome-extension). Use **Settings → MCP** in the extension to share your library with the CLI. Then run `rknit list` to find the book and use `read` or `export` without downloading the pages again. Sharing moves browser books into the selected local library.
+If you can view the page in your usual Chrome session, fetch it with [ReadKnit for Chrome](https://github.com/ReadKnit/chrome-extension). Use **Settings → MCP** to let assistants read saved books on demand. Use the extension to export them.
 
 <details>
 <summary>Workspace crates</summary>
