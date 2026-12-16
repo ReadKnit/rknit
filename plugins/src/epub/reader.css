@@ -1,17 +1,15 @@
-/* The stylesheet every exported book is read with.
-   It styles elements, not the source site's classes, and leaves the font
-   family, size and page colours to the reader app so its own settings keep
-   working. The few colours it sets (links, code and table backgrounds,
-   rules) have a dark counterpart at the end of the file, used when the
-   reader is in dark mode. */
-
+/* Shared reading styles. Book CSS follows these defaults. */
 html {
   color-scheme: light dark;
 }
 
 body {
-  margin: 0 5%;
-  line-height: 1.5;
+  max-width: 40em;
+  margin: 0 auto;
+  padding: 0 5% 2em;
+  font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  font-size: 1.125rem;
+  line-height: 1.7;
   text-align: left;
   word-wrap: break-word;
 }
@@ -21,6 +19,7 @@ h1, h2, h3, h4, h5, h6 {
   line-height: 1.25;
   margin: 1.6em 0 0.6em 0;
   font-weight: bold;
+  letter-spacing: -0.02em;
   text-align: left;
   page-break-after: avoid;
   page-break-inside: avoid;
@@ -39,8 +38,9 @@ h6 { font-size: 0.85em; font-style: italic; }
 
 /* What the exporter puts at the top of each chapter */
 h1.title_head {
-  font-size: 1.8em;
-  margin: 1em 0 0.3em 0;
+  font-size: 2em;
+  line-height: 1.16;
+  margin: 1.2em 0 0.3em 0;
   page-break-before: always;
 }
 .source_host, .credits {
@@ -62,12 +62,12 @@ h1.title_head {
 
 /* Text */
 p {
-  margin: 0 0 0.9em 0;
+  margin: 0 0 1em 0;
   orphans: 2;
   widows: 2;
 }
 a {
-  color: #1a5fb4;
+  color: #394bb2;
   text-decoration: underline;
 }
 sub, sup {
@@ -82,18 +82,24 @@ hr {
 
 /* Quotes */
 blockquote {
-  margin: 1em 0 1em 0.5em;
-  padding: 0.1em 0 0.1em 1em;
-  border-left: 3px solid #b0b0b0;
+  margin: 1.5em 0;
+  padding: 0.25em 1.15em;
+  font-size: 1.06em;
+  border-left: 3px solid #808dd9;
   font-style: italic;
 }
 blockquote p {
   margin-bottom: 0.5em;
 }
 
+blockquote blockquote { font-size: 1em; }
+blockquote > :last-child { margin-bottom: 0; }
+.source_host, .credits, .chapter-credits, .book-meta { font-family: system-ui, sans-serif; }
+math[display="block"] { margin: 1.25em auto; font-size: 1.12em; }
+
 /* Lists */
 ul, ol {
-  margin: 0 0 0.9em 0;
+  margin: 0 0 1em 0;
   padding-left: 1.6em;
 }
 li {
@@ -121,6 +127,7 @@ code, kbd, samp, tt, pre {
 code, samp, tt {
   background-color: #f2f2f2;
   padding: 0.05em 0.25em;
+  border-radius: 0.3em;
 }
 kbd {
   border: 1px solid #b0b0b0;
@@ -128,10 +135,11 @@ kbd {
 }
 pre {
   background-color: #f2f2f2;
-  border-left: 3px solid #b0b0b0;
-  margin: 1em 0;
-  padding: 0.7em 0.9em;
-  line-height: 1.35;
+  border: 1px solid #d8d9df;
+  border-radius: 0.6em;
+  margin: 1.35em 0;
+  padding: 1em 1.1em;
+  line-height: 1.6;
   text-align: left;
   white-space: pre-wrap;
   word-wrap: break-word;
@@ -154,9 +162,12 @@ p img, div img {
 /* Tables */
 table {
   border-collapse: collapse;
-  margin: 1em 0;
+  margin: 1.35em 0;
   width: 100%;
-  font-size: 0.9em;
+  font-family: system-ui, sans-serif;
+  font-size: 0.84em;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 caption {
   font-style: italic;
@@ -164,8 +175,8 @@ caption {
   text-align: left;
 }
 th, td {
-  border: 1px solid #b0b0b0;
-  padding: 0.35em 0.5em;
+  border-bottom: 1px solid #d8d9df;
+  padding: 0.7em 1em;
   text-align: left;
   vertical-align: top;
 }
@@ -183,13 +194,13 @@ tr {
     color: #a0a0a0;
   }
   a {
-    color: #8ab4f8;
+    color: #b1bcff;
   }
   hr {
     border-top-color: #5c5c5c;
   }
   blockquote {
-    border-left-color: #5c5c5c;
+    border-color: #919bd2;
   }
   code, samp, tt, pre, th {
     background-color: #2b2b2b;
@@ -198,7 +209,7 @@ tr {
     background-color: transparent;
   }
   pre {
-    border-left-color: #5c5c5c;
+    border-color: #5c5c5c;
   }
   kbd, th, td {
     border-color: #5c5c5c;

@@ -13,7 +13,6 @@ use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, Re
 use std::collections::HashMap;
 
 const STYLESHEET: &str = "\
-body { max-width: 48rem; margin: 2rem auto; padding: 0 1.25rem; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Georgia, serif; line-height: 1.65; color: #1a1a1a; }\
 header.book-head { border-bottom: 1px solid #d8dee4; padding-bottom: 1.25rem; margin-bottom: 1.75rem; }\
 header.book-head h1 { margin: 0 0 0.4rem; font-size: 2rem; line-height: 1.25; }\
 .book-meta, .chapter-credits { color: #57606a; font-size: 0.92rem; margin: 0.35rem 0; }\
@@ -22,16 +21,7 @@ nav.book-toc h2 { margin: 0 0 0.6rem; font-size: 1.15rem; }\
 nav.book-toc ol { margin: 0.25rem 0; padding-left: 1.4rem; }\
 section.chapter { margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid #eaeef2; }\
 section.chapter:first-of-type { border-top: none; padding-top: 0; }\
-pre { background: #f6f8fa; border: 1px solid #d8dee4; border-radius: 6px; padding: 0.85rem 1rem; overflow-x: auto; font-size: 0.9rem; line-height: 1.45; }\
-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }\
-p code, li code, td code { background: #f3f4f6; padding: 0.12em 0.32em; border-radius: 4px; }\
-table { border-collapse: collapse; width: 100%; margin: 1.1rem 0; }\
-th, td { border: 1px solid #d0d7de; padding: 0.45rem 0.65rem; text-align: left; vertical-align: top; }\
-th { background: #f6f8fa; font-weight: 600; }\
-caption { caption-side: top; text-align: left; font-weight: 600; margin-bottom: 0.4rem; }\
-blockquote { margin: 1rem 0; padding: 0.25rem 1rem; border-left: 4px solid #d0d7de; color: #374151; }\
-img { max-width: 100%; height: auto; }\
-";
+@media (prefers-color-scheme: dark) { nav.book-toc { background: #2b2b2b; } .book-meta, .chapter-credits { color: #bdbdc4; } }";
 
 /// Writes a `Document` as a single self-contained `.html` file with embedded
 /// `data:` images and localized intra-document links.
@@ -108,6 +98,7 @@ fn render_standalone_html(document: &Document) -> String {
         out.push_str("\" />\n");
     }
     out.push_str("<style>");
+    out.push_str(include_str!("../epub/reader.css"));
     out.push_str(STYLESHEET);
     out.push_str("</style>\n</head>\n<body>\n<header class=\"book-head\">\n<h1>");
     push_escaped(title, false, &mut out);
