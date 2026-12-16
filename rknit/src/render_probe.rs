@@ -55,8 +55,6 @@ impl Rendered {
         let profile = tempfile::tempdir()?;
         let (local, remote) = UnixStream::pair()?;
         let pipe = Pipe::new(local)?;
-        // Chrome expects the DevTools pipe on descriptors 3 and 4. The shell
-        // only redirects descriptors. All arguments are passed separately.
         let child = Command::new("/bin/sh")
             .args(["-c", r#"exec "$@" 3<&0 4>&1 </dev/null >/dev/null"#, "rknit-render"])
             .arg(&program)
@@ -65,9 +63,6 @@ impl Rendered {
                 "--remote-debugging-pipe",
                 "--no-first-run",
                 "--disable-background-networking",
-                // A waiting chapter is usually in a background tab. Its
-                // timers need to run during the same grace period as the
-                // foreground chapter's timers.
                 "--disable-background-timer-throttling",
                 "--disable-renderer-backgrounding",
             ])

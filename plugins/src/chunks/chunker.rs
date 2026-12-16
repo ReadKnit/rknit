@@ -209,7 +209,6 @@ fn walk_sections(
             section_path.push(clean_title.to_string());
         }
 
-        // Skip sections with no body blocks (for example, part dividers or failed-page placeholders).
         if !section.blocks.is_empty() {
             chunk_section(document, section, order, &section_path, doc_key, config, tokenizer, out);
         }
@@ -296,7 +295,6 @@ fn chunk_section(
                 .or_else(|| active_anchor.clone());
             pending_headings.clear();
 
-            // Try keeping the heading(s) and the entire following block together
             let mut combined = heading_blocks.clone();
             combined.push(block.clone());
             let whole = render_blocks_unit(&combined, &path, heading_anchor.clone(), config.include_image_alt);
@@ -305,7 +303,6 @@ fn chunk_section(
                 continue;
             }
 
-            // Otherwise decompose the block and glue the heading(s) onto its first sub-unit
             let heading_unit =
                 render_blocks_unit(&heading_blocks, &path, heading_anchor.clone(), config.include_image_alt);
             let head_cost = unit_tokens(&heading_unit, tokenizer);
@@ -323,7 +320,6 @@ fn chunk_section(
                 if unit_tokens(&merged, tokenizer) <= content_budget {
                     sub_units[0] = merged;
                 } else {
-                    // Re-split the block with room for the heading in its first sub-unit
                     let tighter = decompose_block(
                         block,
                         &path,
@@ -365,7 +361,6 @@ fn chunk_section(
         }
     }
 
-    // Flush any trailing heading at the very end of a section
     if !pending_headings.is_empty() {
         let path = build_path(section_path, &heading_stack);
         let anchor = pending_headings.iter().find_map(|(_, a)| a.clone()).or(active_anchor);
@@ -423,7 +418,6 @@ fn pack_section_units(
         let primary_path = &units[cursor].heading_path;
         let prefix = formatted_header(primary_path, config, tokenizer);
 
-        // Determine overlap prefix units from before `cursor` (within the same section)
         let mut window: Vec<(bool, Unit)> = Vec::new();
         if cursor > 0 && config.overlap_tokens > 0 {
             let mut overlap_selected: Vec<Unit> = Vec::new();
@@ -437,7 +431,6 @@ fn pack_section_units(
                     .count(&md)
                     .max(tokenizer.count(&txt))
                     .saturating_sub(prefix.as_deref().map_or(0, |p| tokenizer.count(p)));
-                // Ensure overlap fits `overlap_tokens` AND still leaves room for `units[cursor]`
                 let mut with_next = probe.clone();
                 with_next.push(units[cursor].clone());
                 let (next_md, next_txt) = assemble_payload(&prefix, &with_next);
@@ -451,8 +444,6 @@ fn pack_section_units(
                 }
             }
 
-            // If even the immediately preceding unit alone was larger than `overlap_tokens`,
-            // take a word-aligned token tail from it when room permits.
             if overlap_selected.is_empty() {
                 if let Some(tail_unit) = trailing_overlap_slice(&units[cursor - 1], config.overlap_tokens, tokenizer) {
                     let probe = vec![tail_unit.clone(), units[cursor].clone()];
@@ -468,7 +459,6 @@ fn pack_section_units(
             }
         }
 
-        // Always consume at least `units[cursor]` so forward progress is guaranteed
         window.push((false, units[cursor].clone()));
         let mut next_cursor = cursor + 1;
 
@@ -487,7 +477,6 @@ fn pack_section_units(
 
         let plain_units: Vec<Unit> = window.iter().map(|(_, u)| u.clone()).collect();
         let (mut markdown, mut text) = assemble_payload(&prefix, &plain_units);
-        // Final safety clamp if joining delimiters pushed a boundary unit 1 token over `max_tokens`
         if tokenizer.count(&markdown) > config.max_tokens {
             let end = tokenizer.prefix_within(&markdown, config.max_tokens);
             markdown.truncate(end);
@@ -553,8 +542,6 @@ fn pack_section_units(
 }
 
 fn trailing_overlap_slice(unit: &Unit, overlap_tokens: usize, tokenizer: &dyn Tokenizer) -> Option<Unit> {
-    // A raw suffix of fenced code or a GFM table, wherever it is in the unit (after a heading,
-    // inside a quote), would carry a lone closing fence or headerless rows into the next chunk
     let holds_fence_or_table = unit.markdown.lines().any(|line| {
         let line = line.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
         line.starts_with("```") || line.starts_with('|')
@@ -636,7 +623,6 @@ fn formatted_header(heading_path: &[String], config: &ChunkConfig, tokenizer: &d
     if max_header_tokens == 0 {
         return None;
     }
-    // Try full path first; if too long for a small `max_tokens`, keep deepest suffix segments
     for start in 0..heading_path.len() {
         let candidate = format!("{}\n\n", heading_path[start..].join(" > "));
         if tokenizer.count(&candidate) <= max_header_tokens {
@@ -765,7 +751,6 @@ fn decompose_table(
     });
     let header_unit = render_blocks_unit(&[header_only], heading_path, anchor.clone(), include_image_alt);
 
-    // If only 1 row or header alone exceeds budget, linearize rows with column names
     if rows.len() == 1 || unit_tokens(&header_unit, tokenizer) >= budget {
         return linearize_oversized_table(
             caption,
@@ -811,7 +796,6 @@ fn decompose_table(
             ));
             i = j;
         } else {
-            // Single row + header exceeded `budget`: linearize just this row with column headers
             out.extend(linearize_oversized_table(
                 caption,
                 &[header_row.clone(), rows[i].clone()],
@@ -909,7 +893,6 @@ fn decompose_code(
 
     let empty_fence_cost = tokenizer.count(&format!("{}{}\n\n{}", fence, language, fence));
     if empty_fence_cost >= budget {
-        // Tiny artificial budget where even ```lang\n``` doesn't fit: slice raw code lines
         return split_plain_string(clean, budget, tokenizer)
             .into_iter()
             .map(|s| Unit {
@@ -922,7 +905,6 @@ fn decompose_code(
             .collect();
     }
 
-    // Each line is kept whole, or split into parts when it alone exceeds `budget`
     let mut atomic_lines: Vec<String> = Vec::new();
     for line in clean.split('\n') {
         let probed = wrap(line);
@@ -936,7 +918,6 @@ fn decompose_code(
         }
     }
 
-    // Prefer breaking at blank lines when packing lines into fenced blocks
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < atomic_lines.len() {
@@ -1016,7 +997,6 @@ fn decompose_list(
             ));
             i = fits;
         } else {
-            // Single list item exceeds `budget`: decompose its inner blocks
             let item_anchor = items[i]
                 .iter()
                 .find_map(first_anchor_of_block)
@@ -1061,7 +1041,6 @@ fn decompose_definitions(
     include_image_alt: bool,
     tokenizer: &dyn Tokenizer,
 ) -> Vec<Unit> {
-    // Group runs of Term(s) with their following Description(s)
     let mut groups: Vec<Vec<Definition>> = Vec::new();
     for entry in entries {
         match entry {
@@ -1112,7 +1091,6 @@ fn decompose_definitions(
             ));
             i = fits;
         } else {
-            // Decompose oversized single term+description group
             let mut pending_term: Option<Unit> = None;
             for entry in &groups[i] {
                 match entry {
@@ -1260,7 +1238,6 @@ fn decompose_inlines(
                 cur_txt = atom.txt;
                 cur_imgs = atom.images;
             } else {
-                // Single atom exceeds `budget` (e.g. giant run-on sentence): slice cleanly
                 let atom_unit = Unit {
                     markdown: atom.md.trim().to_string(),
                     text: atom.txt.trim().to_string(),
@@ -1621,10 +1598,8 @@ mod tests {
                 vec!["Benchmarks", "Evaluation", "Benchmark Metrics"]
             );
             assert_eq!(chunk.citation_url, "local://eval#metrics");
-            // Every table chunk retains the column header row
             assert!(chunk.markdown.contains("| Model | Score |"), "{}", chunk.markdown);
         }
-        // First chunk carries the heading together with the start of the table (not orphaned)
         assert!(chunks[0].markdown.contains("## Benchmark Metrics"));
         assert!(chunks[0].markdown.contains("ModelVariant1"));
     }
@@ -1681,12 +1656,10 @@ fn step_four() -> usize { 4 }</code></pre>
             assert!(chunk.token_count <= config.max_tokens, "overflow: {}", chunk.markdown);
             assert!(chunk.text_token_count <= config.max_tokens);
         }
-        // Image alt appears both in `text` and in structured `images`
         let img_chunk = chunks.iter().find(|c| !c.images.is_empty()).unwrap();
         assert_eq!(img_chunk.images[0].src, "Images/arch.png");
         assert!(img_chunk.text.contains("Diagram of four weighted capability groups"));
 
-        // Every split code chunk retains ```rust fences
         let code_chunks: Vec<&Chunk> = chunks.iter().filter(|c| c.markdown.contains("fn step_")).collect();
         assert!(code_chunks.len() >= 2);
         for c in code_chunks {
@@ -1694,7 +1667,6 @@ fn step_four() -> usize { 4 }</code></pre>
             assert!(c.markdown.trim_end().ends_with("```"), "unclosed fence: {}", c.markdown);
         }
 
-        // Renderer writes valid JSONL lines to Output
         let mut mem = Memory::default();
         let rendering = Chunks::new(config, &tok).render(&doc, &(), &mut mem).unwrap();
         assert!(rendering.paths.is_empty(), "files in memory are stored at no path");
@@ -1737,7 +1709,6 @@ fn step_four() -> usize { 4 }</code></pre>
         };
         assert_eq!(chunked(true).text, "Before A diagram linked after.");
         assert_eq!(chunked(false).text, "Before  linked after.");
-        // The image is listed with its description in both cases
         assert_eq!(chunked(false).images, chunked(true).images);
         assert_eq!(chunked(false).images[0].alt, "A diagram");
     }

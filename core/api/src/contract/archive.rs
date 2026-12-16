@@ -51,7 +51,6 @@ impl ZipArchive {
 impl Output for ZipArchive {
     fn write(&mut self, path: &str, content: &[u8]) -> Result<()> {
         inside(path)?;
-        // Every entry carries the zip format's earliest date, never the current date
         let options = SimpleFileOptions::default().last_modified_time(DateTime::DEFAULT);
 
         let mut folder = String::new();

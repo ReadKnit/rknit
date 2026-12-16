@@ -160,7 +160,6 @@ pub fn discover_toc(page_html: &str, page_url: &str, downloader: &dyn Downloader
         if !same_origin(&page, &final_url) || !allowed.allows(&final_url) {
             continue;
         }
-        // Only inspect this document. Its own frames cannot trigger a crawl.
         if let Some(linked) = toc_candidates_in_page(&html, &final_url).into_iter().next() {
             include_contents(&mut candidates, linked);
         }
@@ -174,10 +173,6 @@ pub fn discover_toc(page_html: &str, page_url: &str, downloader: &dyn Downloader
     candidates.extend(sitemap_candidate(&page, &robots, &allowed, downloader));
     candidates
 }
-
-// ---------------------------------------------------------------------------
-// In the page
-// ---------------------------------------------------------------------------
 
 pub(crate) struct Page {
     url: Url,
@@ -240,8 +235,6 @@ impl Page {
 }
 
 fn parse_page(page_html: &str, page: &Page) -> NodeRef {
-    // HTML parsers normally keep <noscript> as raw text. Expose the
-    // fallback markup to discovery without changing article extraction.
     let mut options = kuchikikiki::ParseOpts::default();
     options.tree_builder.scripting_enabled = false;
     let doc = kuchikikiki::parse_html_with_options(options).one(page_html);
@@ -293,7 +286,6 @@ fn contents_pages(doc: &NodeRef, page: &Page) -> Vec<String> {
             {
                 continue;
             }
-            // The browser may already have populated this navigation tree.
             let sidebar = node.ancestors().find(|ancestor| {
                 ancestor.element_name() == Some("nav") || ancestor.attr_value("role").as_deref() == Some("navigation")
             });
@@ -645,8 +637,6 @@ fn candidates_in_document(doc: &NodeRef, page: &Page) -> Vec<TocCandidate> {
     let mut clusters = vec![];
     measure(doc, page, &mut clusters);
 
-    // A wrapper adds little to the cluster inside it that contains most of its
-    // links. Propose that cluster, not the wrapper with the menus around it.
     let is_wrapper = |outer: &Cluster| {
         clusters.iter().any(|inner| {
             inner.node != outer.node
@@ -660,12 +650,9 @@ fn candidates_in_document(doc: &NodeRef, page: &Page) -> Vec<TocCandidate> {
         b.addresses
             .len()
             .cmp(&a.addresses.len())
-            // Of two clusters with the same links, prefer the one with nesting.
             .then((a.source == TocSource::ArticleList).cmp(&(b.source == TocSource::ArticleList)))
     });
 
-    // A part of a kept cluster (a sub-list of a contents list) is not a
-    // separate table of contents.
     let mut distinct: Vec<&Cluster> = vec![];
     for cluster in kept {
         if !distinct
@@ -683,10 +670,6 @@ fn candidates_in_document(doc: &NodeRef, page: &Page) -> Vec<TocCandidate> {
         .map(|cluster| TocCandidate::new(cluster.source, label(cluster), cluster.urls.clone()))
         .collect()
 }
-
-// ---------------------------------------------------------------------------
-// Feeds
-// ---------------------------------------------------------------------------
 
 fn parse_xml(xml: &str) -> Option<roxmltree::Document<'_>> {
     let options = roxmltree::ParsingOptions {
@@ -712,7 +695,6 @@ fn feed_entries(xml: &str, feed_url: &str) -> Option<(String, Vec<UrlDesc>)> {
     let root = doc.root_element();
     let (holder, entry_name) = match root.tag_name().name() {
         "feed" => (root, "entry"),
-        // RSS 2.0 puts its items inside <channel>. RSS 1.0 puts them next to it.
         _ => (
             root.children().find(|child| child.tag_name().name() == "channel")?,
             "item",
@@ -780,10 +762,6 @@ fn toc_candidates_from_feeds(doc: &NodeRef, downloader: &dyn Downloader) -> Vec<
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// sitemap.xml
-// ---------------------------------------------------------------------------
-
 #[derive(Default)]
 struct SitemapFile {
     pages: Vec<String>,
@@ -829,8 +807,6 @@ fn sitemap_candidate(page: &Page, robots: &str, allowed: &Robots, downloader: &d
     let mut read = HashSet::new();
     let mut seen = HashSet::new();
     let mut urls = vec![];
-    // Read in the order they are listed, so the files read before the limit
-    // are the first ones.
     while let Some(sitemap_url) = pending.pop_front() {
         if read.len() >= MAX_SITEMAP_FILES || !read.insert(sitemap_url.clone()) {
             continue;
@@ -935,9 +911,6 @@ mod tests {
         let labels: Vec<&str> = candidates.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(labels, ["Table of contents", "Header menu", "Footer links"]);
 
-        // The nesting follows the markup. The page itself is a chapter, but its
-        // anchors are not. Fragments are dropped. The link in the prose is not
-        // a candidate.
         let toc = &candidates[0];
         assert_eq!(toc.source, TocSource::Navigation);
         assert_eq!(toc.url_count, 6);
@@ -957,7 +930,6 @@ mod tests {
                 url("https://site.com/book/advanced.html", "Advanced", vec![]),
             ]
         );
-        // The link to another site is not part of the header's menu.
         assert_eq!(candidates[1].url_count, 3);
     }
 
@@ -1165,7 +1137,6 @@ mod tests {
                 url("https://site.com/blog/older", "Older", vec![]),
             ]
         );
-        // The address of a feed is a candidate by itself. The address of a page is not.
         let own = toc_candidate_from_feed_address("https://site.com/feed.xml", &downloader).unwrap();
         assert_eq!(own.label, "Site & Blog");
         assert_eq!(own.url_count, 2);
@@ -1216,7 +1187,6 @@ mod tests {
             ]
         );
 
-        // No robots.txt and no sitemap.xml: no candidate.
         let nothing = SavedPages(HashMap::new());
         assert!(toc_candidate_from_sitemap_xml("https://site.com/docs/intro", &nothing).is_none());
     }
@@ -1273,7 +1243,6 @@ mod tests {
 
     #[test]
     fn a_page_with_its_own_contents_is_not_asked_for_again_and_a_feed_is_read_as_it_came() {
-        // Nothing is saved: downloading the page itself would fail, and there is no feed or sitemap.
         let nothing = SavedPages(HashMap::new());
         let candidates = discover_toc(BOOK_PAGE, "https://site.com/book/intro.html", &nothing);
         assert_eq!(candidates[0].source, TocSource::Navigation);

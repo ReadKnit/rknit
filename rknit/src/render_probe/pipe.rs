@@ -81,7 +81,6 @@ impl Pipe {
                     };
                     incoming.lock().unwrap().dispatch(message);
                 }
-                // Dropping every sender wakes all outstanding calls and tabs.
                 *incoming.lock().unwrap() = Routes {
                     closed: true,
                     ..Routes::default()

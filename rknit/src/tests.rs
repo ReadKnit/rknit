@@ -158,7 +158,6 @@ fn toc_lists_the_tables_of_contents_of_a_page_with_how_many_pages_each_has() {
             proposed[0].label, proposed[0].url_count
         )]
     );
-    // With its pages: chapter 4 contains its sections.
     let with_pages = shelf.rknit(&["toc", CONTENTS, "--pages"]).unwrap();
     assert_eq!(with_pages.lines().count(), 1 + proposed[0].url_count as usize);
     let chapter = handbook("ch04-01-what-is-a-tally.html");
@@ -266,7 +265,6 @@ fn list_and_show_print_a_book_and_its_numbered_outline() {
     assert!(shown.contains("Title:        The Tally Handbook\n"), "{}", shown);
     assert!(shown.contains(&format!("From:         {}\n", CONTENTS)), "{}", shown);
     assert!(shown.contains("Nothing is missing\n"), "{}", shown);
-    // A section nested in a chapter is indented under it.
     assert!(
         shown.contains(&format!(
             "\n   1  {}\n   2    {}\n",
@@ -276,7 +274,6 @@ fn list_and_show_print_a_book_and_its_numbered_outline() {
         shown
     );
 
-    // As JSON, with the engine's field names.
     let listed: serde_json::Value = serde_json::from_str(&shelf.rknit(&["list", "--json"]).unwrap()).unwrap();
     assert_eq!(listed[0]["id"], id);
     assert_eq!(listed[0]["title"], "The Tally Handbook");
@@ -311,8 +308,6 @@ fn read_prints_one_section_as_markdown() {
         "{}",
         &read[..200]
     );
-    // The chapter's own text and code listings, from start to end, and nothing
-    // from the previous chapter.
     assert!(read.contains("A *tally* is a list of labels"));
     assert!(read.contains("\n```rust\n"));
     assert!(read.contains("you can never use one after it has been freed."));
@@ -344,21 +339,17 @@ fn search_lists_the_sections_that_say_every_word_with_their_book_and_number_and_
 
     let found = shelf.rknit(&["search", "borrow"]).unwrap();
 
-    // Chapter 4.2, whose title contains the word, comes before the chapters
-    // where only the text contains it. Under each is its excerpt, with the match marked.
     let lines: Vec<&str> = found.lines().collect();
     assert_eq!(lines[0], titled(3), "{}", found);
     for excerpt in lines.iter().skip(1).step_by(2) {
         assert!(excerpt.starts_with(&" ".repeat(11)), "{}", found);
         assert!(excerpt.to_lowercase().contains("**borrow**"), "{}", found);
     }
-    // The query is every word given, whether passed as separate arguments or as one.
     let both = shelf.rknit(&["search", "borrow", "window"]).unwrap();
     assert_eq!(both, shelf.rknit(&["search", "borrow window"]).unwrap());
     assert_eq!(both.lines().next().unwrap(), titled(4), "{}", both);
     assert!(both.lines().count() < lines.len(), "{}", both);
 
-    // As JSON, with the engine's field names, and at most --limit results.
     let first: serde_json::Value =
         serde_json::from_str(&shelf.rknit(&["search", "borrow", "--limit", "1", "--json"]).unwrap()).unwrap();
     assert_eq!(first.as_array().unwrap().len(), 1);
@@ -393,7 +384,6 @@ fn export_writes_a_book_in_each_format() {
     assert_eq!(written.trim(), epub);
     assert_valid_epub(Path::new(&epub));
 
-    // A multi-file format is one .zip of a folder named after the book.
     shelf.rknit(&["export", &id, "--markdown", &markdown]).unwrap();
     let shown: serde_json::Value = serde_json::from_str(&shelf.rknit(&["show", &id, "--json"]).unwrap()).unwrap();
     let folder = safe_export_stem(shown["title"].as_str().unwrap());
@@ -402,7 +392,6 @@ fn export_writes_a_book_in_each_format() {
     shelf.rknit(&["export", &id, "--jsonl", &jsonl]).unwrap();
     assert_eq!(std::fs::read_to_string(&jsonl).unwrap().lines().count(), 8);
 
-    // Chunks export with a local runtime tokenizer.json
     let chunks_file = shelf.file("chunks.jsonl");
     let custom_tok = shelf.file("custom-tokenizer.json");
     std::fs::write(
@@ -437,7 +426,6 @@ fn export_writes_a_book_in_each_format() {
     let listed_toks: serde_json::Value =
         serde_json::from_str(&shelf.rknit(&["tokenizers", "--json"]).unwrap()).unwrap();
     assert!(listed_toks.as_array().unwrap().iter().any(|p| p["id"] == "cl100k_base"));
-    // An in-memory library has no folder to store a tokenizer in.
     let nowhere = Cli::try_parse_from([
         "readknit",
         "--library",
@@ -452,7 +440,6 @@ fn export_writes_a_book_in_each_format() {
         "No folder to store the tokenizer in: the library :memory: is not a file in a folder on disk"
     );
 
-    // PKB and Cloud Doc exports
     let (obsidian, textpack, logseq, roam, notion, html) = (
         shelf.file("obsidian.zip"),
         shelf.file("book.textpack"),
@@ -483,7 +470,6 @@ fn export_writes_a_book_in_each_format() {
         .unwrap()
         .contains("data:image/svg+xml;base64,"));
 
-    // Only one format at a time, and format-specific flags are rejected with other formats.
     assert!(shelf
         .rknit(&["export", &id, "--epub", &epub, "--jsonl", &jsonl])
         .is_err());
@@ -515,7 +501,6 @@ fn a_page_that_failed_for_a_reason_of_the_moment_is_missing_until_retry_reads_it
         "{}",
         shown
     );
-    // The page keeps its position, as an empty section.
     assert_eq!(
         shelf.rknit(&["read", id, "2"]).unwrap(),
         format!("# {}\n", escape_text(&pages[1]))
@@ -534,8 +519,6 @@ fn a_page_that_failed_for_a_reason_of_the_moment_is_missing_until_retry_reads_it
 #[test]
 fn refetch_fetches_the_pages_of_a_book_again_in_its_place() {
     let shelf = Shelf::new();
-    // A chapter that the site does not have on the first fetch is an empty
-    // section in its position, listed as missing with the reason.
     let site = OnePageFails::new("ch15-02-merging.html", ErrorCode::ContentNotFound);
     let fetched = shelf
         .readknit_through(
@@ -564,7 +547,6 @@ fn refetch_fetches_the_pages_of_a_book_again_in_its_place() {
     assert_eq!(library.documents().unwrap().len(), 1);
     assert_eq!((&after.details, &after.source), (&before.details, &before.source));
     assert_eq!(after.section_count as usize, listed);
-    // It is read now and no longer missing. The pages that the fixture does not include still are.
     assert!(!after.missing.iter().any(|item| item.address == merging));
     let read: Vec<String> = sources(&library.outline(id).unwrap().sections)
         .into_iter()

@@ -31,7 +31,6 @@ pub(crate) fn chapter_xhtml(
             escaped(&host, false)
         ));
     }
-    // The author and the publication date, on one line
     let mut credits = vec![];
     if !section.attribution.author.is_empty() {
         credits.push(format!(
@@ -130,7 +129,6 @@ mod tests {
         assert!(published("2019-09-02T12:59:44Z").contains(
             r#"<div class="credits"><span class="published">Published <time datetime="2019-09-02">2 September 2019</time></span></div>"#
         ));
-        // A date that the source states in another form is displayed as the source states it
         assert!(published("Spring & summer 2020")
             .contains(r#"<span class="published">Published Spring &amp; summer 2020</span>"#));
     }

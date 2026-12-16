@@ -27,8 +27,6 @@ impl Robots {
         let mut named: Option<Vec<(String, bool)>> = None;
         let mut any: Vec<(String, bool)> = vec![];
         let (mut named_reserved, mut any_reserved) = (false, false);
-        // Which clients the current group applies to, and whether its rules
-        // have started: a `User-agent` line after them starts another group.
         let (mut to_named, mut to_any, mut in_rules) = (false, false, false);
         for line in text.lines() {
             let line = line.split('#').next().unwrap_or_default();
@@ -50,7 +48,6 @@ impl Robots {
                 }
                 "allow" | "disallow" => {
                     in_rules = true;
-                    // An empty Disallow disallows nothing.
                     if value.is_empty() {
                         continue;
                     }
@@ -181,7 +178,6 @@ mod tests {
         let robots = Robots::parse("User-agent: *\nDisallow: /\n\nUser-agent: ReadKnit\nDisallow: /drafts/\n");
         assert!(robots.allows("https://site.com/docs/intro"));
         assert!(!robots.allows("https://site.com/drafts/one"));
-        // A group that names ReadKnit and disallows nothing lets it fetch everything.
         let open = Robots::parse("User-agent: *\nDisallow: /\n\nUser-agent: readknit\nDisallow:\n");
         assert!(open.allows("https://site.com/anything"));
     }

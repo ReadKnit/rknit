@@ -24,7 +24,6 @@ pub fn escape_text(text: &str) -> String {
                 out.push('\\');
                 out.push(*c);
             }
-            // An underscore inside a word never starts emphasis
             '_' => {
                 let inside_word = i > 0
                     && chars[i - 1].is_alphanumeric()
@@ -108,8 +107,6 @@ pub fn fence(text: &str) -> String {
 /// Returns a code span to be written after `before`.
 pub fn code_span(text: &str, before: &str) -> String {
     let text = text.replace(['\n', '\r'], " ");
-    // Two adjacent code spans would be parsed as one longer delimiter, so the second is written as
-    // HTML instead
     if before.ends_with('`') {
         return format!("<code>{}</code>", htmlescape::encode_minimal(&text));
     }
@@ -168,7 +165,6 @@ impl Markdown<'_> {
     }
 
     fn block(&self, block: &Block, out: &mut Vec<Written>) {
-        // The anchors that precede the block go on a line of their own
         let before = self.anchors(&block.anchors);
         if !before.is_empty() {
             out.push(Written {
@@ -251,8 +247,6 @@ impl Markdown<'_> {
             BlockKind::Rule => push(markup("---".to_string())),
         }
         if !anchor.is_empty() {
-            // Place the anchor inline on the block's first line when it is plain text;
-            // otherwise emit it on its own line immediately before the block.
             match own.first_mut() {
                 Some(first) if first.is_text => first.text = format!("{}{}", anchor, first.text),
                 _ => own.insert(0, text(anchor)),
@@ -280,7 +274,6 @@ impl Markdown<'_> {
             let mut body = String::new();
             for block in self.written(item) {
                 if !body.is_empty() {
-                    // A list directly under its item's text stays tight
                     body.push_str(if block.is_list { "\n" } else { "\n\n" });
                 }
                 body.push_str(block.text.as_str());
@@ -366,8 +359,6 @@ impl Markdown<'_> {
                     out.push_str(&format!("<a id=\"{}\"></a>", id));
                 }
             }
-            // Math is written as TeX between dollar signs, which Markdown math extensions parse.
-            // When the page provided no TeX, the formula's plain text is written instead.
             Inline::Math { tex, text, display, .. } => {
                 let tex = tex.split_whitespace().collect::<Vec<_>>().join(" ");
                 if tex.is_empty() {
@@ -502,7 +493,6 @@ mod tests {
             html_to_markdown("<ul><li>one<ol><li>inner a</li><li>inner b</li></ol></li><li>two</li></ul>"),
             "- one\n  1. inner a\n  2. inner b\n- two"
         );
-        // Markup that a browser accepts, although a list may only contain items
         assert_eq!(
             html_to_markdown("<ul><li>one</li><ul><li>inner</li></ul><div><p>a note</p></div><li>two</li></ul>"),
             "- one\n  - inner\n\n  a note\n\n- two"

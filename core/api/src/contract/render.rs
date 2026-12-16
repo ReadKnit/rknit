@@ -137,7 +137,6 @@ pub fn published(section: &Section) -> Option<Published> {
     if stated.is_empty() {
         return None;
     }
-    // ISO 8601 starts with the day: "2019-09-02", "2019-09-02T12:59:44Z"
     let day = stated.get(..10).filter(|day| {
         let bytes = day.as_bytes();
         bytes[4] == b'-'

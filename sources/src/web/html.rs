@@ -183,7 +183,6 @@ fn image_copies(img: &NodeRef) -> Vec<String> {
             densities.push((density, address.to_string()));
         }
     }
-    // With a density-based srcset, the src is the copy for 1x.
     if widths.is_empty() {
         densities.extend(src.clone().map(|src| (1.0, src)));
     }
@@ -443,7 +442,6 @@ impl Blocks {
 
     fn finish(mut self) -> Vec<Block> {
         self.flush();
-        // Anchors after the last block are attached to it, since no later block follows.
         if let Some(last) = self.blocks.last_mut() {
             last.anchors.append(&mut self.pending);
         }
@@ -596,7 +594,6 @@ impl<'a> Reader<'a> {
                 let id = self.anchor_of(node);
                 out.push_named(id, BlockKind::Rule);
             }
-            // A paragraph's id becomes the id of the block it creates.
             "p" | "figcaption" => {
                 out.flush();
                 out.paragraph_id = self.anchor_of(node);
@@ -611,7 +608,6 @@ impl<'a> Reader<'a> {
                 self.blocks_into(node, out);
                 out.flush();
             }
-            // An element that no format supports is replaced by its content.
             _ => {
                 if let Some(id) = self.anchor_of(node) {
                     out.run.push(Inline::Anchor { id });
@@ -818,8 +814,6 @@ impl<'a> Reader<'a> {
                 });
                 *space = false;
             }
-            // A block element in the middle of a line: its words are separated
-            // from the words around it.
             _ if is_block_level(name) => {
                 push_space(run, space);
                 self.inline_children(node, run, space);
@@ -990,7 +984,6 @@ mod tests {
                 copies("b@2x.png", &["b.png"]),
                 copies("c.png", &[]),
                 copies("d-large.png", &["d-small.png"]),
-                // A URL keeps its own commas.
                 copies("e/w_960,q_80/e.png", &["e/w_480,q_80/e.png"]),
             ]
         );

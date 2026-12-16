@@ -227,7 +227,6 @@ fn proposed_details(first: Option<&Section>, name: &str) -> Details {
     };
     let attribution = &first.attribution;
     let publisher = source_host(first).unwrap_or_default();
-    // A page named "Name - Name": the page and its site have the same name.
     let title = match name.split_once(" - ") {
         Some((page, site)) if page == site => page,
         _ => name,
@@ -271,7 +270,6 @@ impl Source for WebSource {
     fn read_missing(&self, document: &mut Document, progress: &Arc<dyn ProgressTracker>) -> Result<()> {
         let missing = std::mem::take(&mut document.missing);
         let mut fetch = self.fetch(progress);
-        // An image downloaded now is added once to the document's existing assets.
         fetch.assets = std::mem::take(&mut document.assets);
 
         let pages: Vec<UrlDesc> = missing
@@ -315,7 +313,6 @@ fn fill_pages(
         if let Some(ReadPage { section: page, .. }) = read.pages.remove(&address) {
             section.blocks = page.blocks;
             section.attribution = page.attribution;
-            // Preserve a user-supplied title; only replace empty or placeholder-URL titles.
             if section.title == address || section.title.is_empty() {
                 section.title = page.title;
             }
@@ -630,7 +627,6 @@ impl<'a> Fetch<'a> {
                 };
                 match read_page(&url_desc, downloader.as_ref()) {
                     Ok(page) => {
-                        // The tracker is notified as each page is read, while the others download.
                         progress.did_download(download);
                         let _ = sender.send(PageDownload::Read(url_desc.url, Box::new(page)));
                     }
@@ -649,13 +645,10 @@ impl<'a> Fetch<'a> {
                     }
                 }
             });
-            // Where the pages are read one at a time inside the call (on wasm),
-            // each page is collected as soon as it is read.
             while let Ok(download) = receiver.try_recv() {
                 take(download, &mut read)?;
             }
         }
-        // The receiver ends once every download has dropped its sender.
         drop(sender);
         for download in receiver {
             take(download, &mut read)?;
@@ -674,7 +667,6 @@ impl<'a> Fetch<'a> {
         }
         let mut sources = vec![];
         sources_of(sections, &mut sources);
-        // A page is requested once, and not when the book already has it.
         let mut asked = HashSet::new();
         let links: Vec<UrlDesc> = sources
             .iter()
@@ -683,8 +675,6 @@ impl<'a> Fetch<'a> {
             .filter(|link| !self.visited.contains_key(link.url.as_str()) && asked.insert(link.url.clone()))
             .cloned()
             .collect();
-        // No one chose these pages. Each is fetched only if its site's
-        // robots.txt allows automated clients to fetch it.
         let mut robots: HashMap<String, Robots> = HashMap::new();
         let links: Vec<UrlDesc> = links
             .into_iter()
@@ -875,7 +865,6 @@ mod tests {
             (details.description.as_str(), details.lang_code.as_str()),
             ("What it is about.", "nl")
         );
-        // The page and its site have the same name.
         assert_eq!(proposed("The Guide - The Guide").title, "The Guide");
     }
 
@@ -888,7 +877,6 @@ mod tests {
                 </article></body></html>"#
             )
         };
-        // Each chapter links to the other, and both link to the same page with different fragments.
         let site = Arc::new(LinkedSite {
             pages: HashMap::from([
                 (
@@ -927,7 +915,6 @@ mod tests {
             .map(|s| s.attribution.source.as_str())
             .collect();
         assert_eq!(sources, ["http://example.com/three"]);
-        // The two requested pages, then the one page they link to.
         assert_eq!(*site.told.lock().unwrap(), [2, 1]);
     }
 
@@ -976,7 +963,6 @@ over two lines"}</script></head>
         assert_eq!(attribution.site, "Example Site");
         assert_eq!(attribution.description, "What the article is about, over two lines");
         assert_eq!(attribution.language, "en");
-        // The document proposes the details its first page states about itself.
         assert_eq!(
             (
                 document.details.title.as_str(),
@@ -1064,8 +1050,6 @@ over two lines"}</script></head>
         assert_eq!(
             *recording.0.lock().unwrap(),
             [
-                // The tracker and the downloader are notified of what the read will
-                // request before it requests it.
                 "pages 2",
                 "will https://site.com/a https://site.com/b",
                 "page https://site.com/a",
@@ -1078,7 +1062,6 @@ over two lines"}</script></head>
                 "failed https://site.com/a.png",
                 "file https://site.com/b.png",
                 "failed https://site.com/b.png",
-                // The site's AI-use reservations, read after its pages.
                 "page https://site.com/robots.txt",
                 "page https://site.com/.well-known/tdmrep.json",
             ]
@@ -1138,16 +1121,11 @@ over two lines"}</script></head>
         };
         let gone = ("gone".to_string(), "No page https://site.com/gone".to_string());
         let not_yet = |path: &str| (path.to_string(), NOT_READ_YET.to_string());
-        // Nothing is offered while the first page has failed and the next is not
-        // read: that page determines the document's details. Then one document
-        // is offered as each page arrives.
         assert_eq!(so_far.len(), 3);
         assert_eq!(missing(&so_far[0]), [gone.clone(), not_yet("a/1"), not_yet("b")]);
         assert_eq!(missing(&so_far[1]), [gone.clone(), not_yet("b")]);
         assert_eq!(missing(&so_far[2]), [gone]);
         for document in so_far.iter() {
-            // Every page is in its position, the details are already final, and
-            // there is no image yet: the content displays the images from the web.
             let sources: Vec<_> = sections_in_order(document)
                 .iter()
                 .map(|section| section.attribution.source.clone())
@@ -1159,8 +1137,6 @@ over two lines"}</script></head>
             assert_eq!(document.details, read.details);
             assert!(document.assets.is_empty());
         }
-        // The last one has every page as the read returns them. Their images
-        // (which fail here) belong only to the read's result.
         assert_eq!(so_far[2].sections, read.sections);
     }
 
@@ -1188,7 +1164,6 @@ over two lines"}</script></head>
             ..Default::default()
         }];
         let progress: Arc<dyn ProgressTracker> = Arc::new(StopsAtAnImage);
-        // The page downloads, its image does not.
         let error = WebSource::new(urls, recording).read(&progress).unwrap_err();
         assert_eq!(error.cause, "No file https://site.com/a.png");
     }
@@ -1238,8 +1213,6 @@ over two lines"}</script></head>
                 ("https://site.com/gone", vec!["https://site.com/gone/1"])
             ]
         );
-        // Empty, titled with its address, and missing with the reason, even
-        // though a retry may not succeed.
         let gone = &document.sections[1];
         assert_eq!((gone.title.as_str(), gone.blocks.len()), ("https://site.com/gone", 0));
         assert_eq!(
@@ -1289,7 +1262,6 @@ over two lines"}</script></head>
         };
         let progress: Arc<dyn ProgressTracker> = recording;
         let document = source.read(&progress).unwrap();
-        // The user chose only page A: the missing page it links to does not become a chapter.
         assert_eq!(document.sections.len(), 1);
         assert!(document.missing.is_empty());
     }
@@ -1342,9 +1314,7 @@ over two lines"}</script></head>
                 .collect()
         };
         let document = read(Arc::new(site())).read(&progress).unwrap();
-        // The chosen page, and the appendix of the pages followed from it: only the allowed one.
         assert_eq!(followed(&document), vec!["https://site.com/b"]);
-        // The site's AI-use reservation is stored with the document.
         assert_eq!(
             document.reserved,
             vec![rknit_api::ir::Reservation {
@@ -1353,7 +1323,6 @@ over two lines"}</script></head>
             }]
         );
 
-        // A debug build may follow all of them, and still receives the reservation.
         struct Debugging(LinkedSite);
         impl Downloader for Debugging {
             fn download_url_content_as_string(&self, url: &str) -> Result<String> {
@@ -1377,7 +1346,6 @@ over two lines"}</script></head>
             vec!["https://site.com/b", "https://site.com/private/c"]
         );
         assert_eq!(document.reserved.len(), 1);
-        // A chosen page is fetched regardless of robots.txt.
         let chosen = WebSource::new(
             vec![UrlDesc {
                 url: "https://site.com/private/c".to_string(),
@@ -1407,7 +1375,6 @@ over two lines"}</script></head>
         let article = r#"<html><head><title>The Article</title></head><body><article><h1>The Article</h1>
             <p>This paragraph is long enough, with commas, for the page to be read as an article, which it is.</p>
             </article></body></html>"#;
-        // A page whose text is written by a script, read without running it.
         let shell = r#"<html><head><title>Loading</title></head><body><div id="app"></div></body></html>"#;
         let site = LinkedSite {
             pages: HashMap::from([
@@ -1428,7 +1395,6 @@ over two lines"}</script></head>
             missing_page(&document, shell).map(|item| item.reason.as_str()),
             Some("No readable content was found on the page")
         );
-        // The book's details come from the page that was read.
         assert_eq!(document.details.title, "The Article");
     }
 }

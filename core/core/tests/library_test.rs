@@ -78,7 +78,6 @@ fn documents_are_listed_renamed_and_deleted() {
             .map(|book| book.details.title)
             .collect()
     };
-    // Newest first
     assert_eq!(titles(&library), ["Tutorials", "Saved Pages"]);
 
     library
@@ -92,7 +91,6 @@ fn documents_are_listed_renamed_and_deleted() {
         .unwrap();
     assert_eq!(library.document(handbook).unwrap().details.title, "The Tally Handbook");
 
-    // Deleting a book removes its own sections and images without affecting other books.
     let before = library.document(handbook).unwrap();
     assert!(!before.assets.is_empty());
     library.delete_document(tutorials).unwrap();
@@ -137,7 +135,6 @@ fn a_document_fetched_again_takes_the_place_of_the_old_one() {
     library.update_details(id, &renamed).unwrap();
     let created_at = library.summary(id).unwrap().created_at;
 
-    // Fetched again, from a source that now lists other pages
     let second_source = r#"{"address":"https://example.com/second"}"#;
     let again = library
         .fetch(
@@ -158,7 +155,6 @@ fn a_document_fetched_again_takes_the_place_of_the_old_one() {
     assert_eq!(books[0].section_count as usize, tutorials_urls().len());
     assert_eq!(library.summary(id).unwrap().created_at, created_at);
     let stored = library.document(id).unwrap();
-    // Only the new pages and their images remain
     let fresh_root = TempDir::new().unwrap();
     let mut fresh = Library::open(fresh_root.path().join("books.sqlite").to_str().unwrap()).unwrap();
     let fresh_id = fresh

@@ -248,8 +248,6 @@ impl LogseqSectionWriter<'_> {
                         ),
                         None => (local.as_str(), None),
                     };
-                    // A block reference when the anchor points to a block, otherwise the page that
-                    // contains it
                     let target = frag
                         .and_then(|anchor| self.anchor_uuids.get(&(target_file.to_string(), anchor.to_string())))
                         .map(|uuid| format!("(({}))", uuid))
@@ -335,7 +333,6 @@ impl RendererPlugin for LogseqPages {
 
         let links = Links::new(document, file_of);
 
-        // Find anchors targeted by links across sections
         let mut linked_by_file: HashMap<String, HashSet<String>> = HashMap::new();
         for (section, file) in sections.iter().zip(&files) {
             visit_inlines(&section.blocks, &mut |inline| {
@@ -356,8 +353,6 @@ impl RendererPlugin for LogseqPages {
             });
         }
 
-        // Every section's bullets, each with the `id::` of the first linked anchor on it, so that a
-        // link to any of its anchors resolves
         let empty_set = HashSet::new();
         let mut anchor_uuids: HashMap<(String, String), String> = HashMap::new();
         let mut plans: Vec<Vec<Bullet>> = Vec::with_capacity(sections.len());
@@ -380,7 +375,6 @@ impl RendererPlugin for LogseqPages {
             plans.push(bullets);
         }
 
-        // Write book index page (`pages/<Book>.md`)
         let mut root_page = format!("title:: {}\ntags:: readknit, book\n", clean_prop_value(&book_name));
         if !document.details.author.trim().is_empty() {
             root_page.push_str(&format!("author:: {}\n", clean_prop_value(&document.details.author)));
@@ -722,7 +716,6 @@ mod tests {
                 "- id:: {}\n  ```rust\n  let a = 1;\n  let b = 2;\n  ```\n",
                 "- id:: {}\n  | Name |\n  | --- |\n  | a |\n",
                 "- id:: {}\n  > one\\\n  > two\n",
-                // A list that starts at the largest start number continues counting past it
                 "- 4294967295. first\n",
                 "- id:: {}\n  4294967296. ```\n  x\n  ```\n",
             ),

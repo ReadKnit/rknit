@@ -110,8 +110,6 @@ impl EpubPackage {
             let file = chapter_file_name(order);
             let content = Html {
                 href: &|href| links.localize(href, &file),
-                // An EPUB may only display the images it contains, so any remote image becomes a
-                // link to that image
                 image_src: &|source| match source {
                     ImageSource::Asset { path } => Some(format!("../{}", path)),
                     ImageSource::Remote { url, .. } if url.contains("://") => None,
@@ -263,7 +261,6 @@ mod tests {
 
     #[test]
     fn a_package_is_well_formed_whatever_its_book_says_and_a_section_without_a_title_is_named_by_its_place() {
-        // Control characters that XML cannot represent, and quotes
         let document = Document {
             identifier: "id-\"1\"\u{2}".to_string(),
             details: Details {
@@ -304,7 +301,6 @@ mod tests {
             first
         );
         assert!(first.contains(r#"<span class="author">O'Neil</span>"#), "{}", first);
-        // A section with no content states that it has none
         assert!(
             first.contains("</div>\n<div>This page has no content.</div>\n    </body>"),
             "{}",

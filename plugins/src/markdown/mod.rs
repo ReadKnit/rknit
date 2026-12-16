@@ -161,7 +161,6 @@ impl RendererPlugin for MarkdownFolder {
             .collect();
         let links = Links::new(document, |order, _| files[order as usize - 1].clone());
 
-        // Markdown has no ids, so each anchor that a link points to is given one
         let mut linked: HashMap<String, HashSet<String>> = HashMap::new();
         for (section, file) in sections.iter().zip(&files) {
             visit_inlines(&section.blocks, &mut |inline| {

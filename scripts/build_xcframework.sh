@@ -41,8 +41,6 @@ xcodebuild -create-xcframework \
   -library "${built}/librknit_ffi.a" -headers "${work}/headers" \
   -output "${dist}/ReadKnitFFI.xcframework" > /dev/null
 cp "${work}/bindings/ReadKnit.swift" "${dist}/"
-# Bundle license notices inside the XCFramework; generate third-party licenses
-# for rknit-ffi's host-target dependencies when `cargo-about` is installed.
 cp "${root}/LICENSE" "${dist}/ReadKnitFFI.xcframework/"
 if command -v cargo-about > /dev/null 2>&1; then
   host_target=$(rustc -vV | awk '/^host:/ { print $2 }')

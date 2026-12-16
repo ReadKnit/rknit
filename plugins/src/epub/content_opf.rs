@@ -17,8 +17,6 @@ fn get_items_strings(document: &Document, cover: Option<&Asset>) -> ItemsStringC
     let mut spine_items_str = String::new();
     let sections = sections_in_order(document);
     for (order, section) in (1..).zip(&sections) {
-        // A reading system renders a chapter's MathML only when the package declares that the
-        // chapter has some
         let mut has_math = false;
         visit_inlines(&section.blocks, &mut |inline| {
             has_math |= matches!(inline, Inline::Math { .. })
@@ -65,7 +63,6 @@ fn get_items_strings(document: &Document, cover: Option<&Asset>) -> ItemsStringC
 /// alongside the navigation document and the `cover` meta is kept in `<metadata>`.
 pub(crate) fn content_opf(document: &Document, cover: Option<&Asset>) -> String {
     let details = &document.details;
-    // A reader requires a language. A book that specifies none is treated as English.
     let lang = if details.lang_code.is_empty() {
         "en"
     } else {
@@ -73,7 +70,6 @@ pub(crate) fn content_opf(document: &Document, cover: Option<&Asset>) -> String 
     };
     let date = &document.date;
     let day = format!("{:04}-{:02}-{:02}", date.year, date.month, date.day);
-    // EPUB 3 does not allow an empty author, publisher or date, so an unknown one is omitted
     let mut credits = String::new();
     if !details.author.trim().is_empty() {
         credits.push_str(&format!(

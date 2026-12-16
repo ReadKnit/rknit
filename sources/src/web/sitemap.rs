@@ -71,8 +71,6 @@ fn fetch_sitemap_from_node(node: &NodeRef) -> Vec<UrlDesc> {
     if links.is_empty() {
         for element in children.iter().filter(|element| element.element_name() != Some("a")) {
             let mut sub = fetch_sitemap_from_node(element);
-            // An item that contains only lists (mdBook writes a chapter's
-            // sections this way) continues the previous item.
             let holds_only_lists = element.element_name() == Some("li")
                 && element
                     .element_children()
@@ -142,8 +140,6 @@ mod tests {
 
     #[test]
     fn an_archive_kept_as_a_table_lists_its_posts() {
-        // An archive laid out as a table: each row has a date cell, an empty cell
-        // and the title cell, after the author's introduction and a heading.
         let container = r##"<section class="archive">
     <p>
       Notes from a year of counting birds at the same pond, written up as I
@@ -225,9 +221,6 @@ mod tests {
 
     #[test]
     fn a_sidebar_three_levels_deep_nests_as_its_lists_do() {
-        // An mdBook sidebar three levels deep, inside a scroll box, with an
-        // unnumbered first entry and a resize handle after the list. The site's
-        // address has no trailing slash.
         let container = r##"<nav id="sidebar" class="sidebar" aria-label="Table of contents" aria-hidden="false">
     <div class="sidebar-scrollbox">
         <ol class="chapter">
@@ -294,8 +287,6 @@ mod tests {
 
     #[test]
     fn a_sidebar_that_skips_numbers_nests_as_its_lists_do() {
-        // A sidebar whose sections skip numbers, nest one level under a
-        // section, and mark the current page as active.
         let container = r##"
 <nav id="sidebar" class="sidebar" aria-label="Table of contents" aria-hidden="false">
   <ol class="chapter">
@@ -388,9 +379,6 @@ mod tests {
 
     #[test]
     fn a_whole_page_lists_the_links_of_its_archive() {
-        // A whole page: the links, metadata and JSON-LD in its head, the site's
-        // header, a list whose items have a date after their link, and a
-        // script at the end.
         let container = r###"
 <!DOCTYPE html>
 <html lang="en">

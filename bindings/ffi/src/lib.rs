@@ -660,7 +660,6 @@ impl Library {
     /// Returns chapter file paths relative to `folder` in reading order.
     pub fn lay_out_preview(&self, id: i64, css: String, folder: String) -> Answer<Vec<String>> {
         let document = self.open()?.document(id)?;
-        // A preview shows chapters, and needs no cover
         let package = EpubPackage { css, cover: None };
         package.lay_out(&document, &mut Disk::at(folder))?;
         Ok(chapter_paths(&document))

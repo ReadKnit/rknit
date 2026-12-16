@@ -28,7 +28,6 @@ impl PageLoader for TwoPages {
 
     fn file(&self, url: String) -> Answer<Vec<u8>> {
         match url.as_str() {
-            // The engine only checks the bytes that a PNG starts with
             "https://example.com/pic.png" => Ok(b"\x89PNG\r\n\x1a\n-not-really-a-picture".to_vec()),
             _ => Err(ReadKnitError::Failed {
                 reason: format!("No file {}", url),
@@ -109,7 +108,6 @@ fn a_document_is_fetched_again_from_where_its_pages_came_from() {
     let folder = tempfile::TempDir::new().unwrap();
     let library = Library::new(folder.path().join("library.sqlite").to_str().unwrap().to_string());
     let loader: Arc<dyn PageLoader> = Arc::new(TwoPages);
-    // Created from one page, from links that were given. There are now two links
     let origin = r#"{"address":"https://example.com/one","excluded":[],"follow_internal_links":false,"links":[{"url":"https://example.com/one"},{"url":"https://example.com/two"}],"toc":"links","toc_label":"Links"}"#;
     let id = library
         .fetch(
@@ -133,10 +131,8 @@ fn a_document_is_fetched_again_from_where_its_pages_came_from() {
         (2, "Two Pages")
     );
     assert_eq!(documents[0].source, origin);
-    // The observer receives the announced counts from the engine itself
     assert_eq!(*recorder.told.lock().unwrap(), ["2 pages", "1 images"]);
 
-    // A document that does not record where its pages came from cannot be fetched again
     let unknown = library
         .fetch(
             request(vec![url("https://example.com/two", "Two")], None, "null"),
@@ -166,7 +162,6 @@ fn a_document_is_fetched_listed_exported_and_deleted() {
         ]
     };
 
-    // Fetched with the pages and the image that the loader supplies
     let id = library
         .fetch(
             request(both(), None, r#"{"address":"https://example.com/one"}"#),
@@ -186,7 +181,6 @@ fn a_document_is_fetched_listed_exported_and_deleted() {
         ]
     );
 
-    // Listed and outlined
     let documents = library.documents().unwrap();
     assert_eq!(documents.len(), 1);
     assert_eq!(
@@ -202,7 +196,6 @@ fn a_document_is_fetched_listed_exported_and_deleted() {
     assert_eq!(outline.sections[1].title, "Two");
     assert_eq!(outline.sections[1].source_url, "https://example.com/two");
 
-    // Renamed, then fetched again in place: other pages, the same name
     library.update_details(id, details("Renamed")).unwrap();
     let again = library
         .fetch(
@@ -227,7 +220,6 @@ fn a_document_is_fetched_listed_exported_and_deleted() {
         (1, "Renamed", 1, r#"{"address":"https://example.com/two"}"#)
     );
 
-    // Two pages again, for the exports
     library
         .fetch(
             request(both(), Some(id), "null"),
@@ -255,8 +247,6 @@ fn a_document_is_fetched_listed_exported_and_deleted() {
     let two = std::fs::read_to_string(markdown.join("02-two.md")).unwrap();
     assert!(two.contains("<a id=\"part\"></a>"), "{}", two);
 
-    // Laid out for preview: the chapter files it returns, one per section in
-    // reading order, exist
     let preview = folder.path().join("preview");
     let chapters = library
         .lay_out_preview(id, String::new(), preview.to_str().unwrap().to_string())
@@ -264,7 +254,6 @@ fn a_document_is_fetched_listed_exported_and_deleted() {
     assert_eq!(chapters.len(), 2);
     assert!(chapters.iter().all(|chapter| preview.join(chapter).is_file()));
 
-    // Deleted: the document is gone, and exporting it is an error
     library.delete_document(id).unwrap();
     assert!(library.documents().unwrap().is_empty());
     assert!(library
@@ -400,7 +389,6 @@ fn a_cancelled_fetch_downloads_no_more_and_stores_nothing() {
     ];
     let observer = Arc::new(CancelsAfterAPage::default());
     let mut request = request(both, None, "null");
-    // One download at a time, so the second page is requested after the cancel
     request.jobs = 1;
     let error = library
         .fetch(request, Some(Arc::new(TwoPages)), observer.clone())
@@ -425,7 +413,6 @@ fn what_failed_for_a_reason_of_the_moment_is_kept_missing_and_read_again() {
         .fetch(request(both, None, "null"), Some(site.clone()), Arc::new(GoesOn))
         .unwrap();
 
-    // Stored with what arrived. Page two is an empty placeholder
     let documents = library.documents().unwrap();
     assert_eq!(documents[0].section_count, 2);
     let mut missing: Vec<(String, MissingKind)> = documents[0]
@@ -444,7 +431,6 @@ fn what_failed_for_a_reason_of_the_moment_is_kept_missing_and_read_again() {
     assert_eq!(documents[0].missing[0].reason, "The request timed out");
     assert_eq!(library.outline(id).unwrap().sections[1].title, "Two");
 
-    // Still down: nothing arrives, and both stay missing
     assert_eq!(
         library
             .read_missing(id, Some(site.clone()), Arc::new(GoesOn))
@@ -453,7 +439,6 @@ fn what_failed_for_a_reason_of_the_moment_is_kept_missing_and_read_again() {
         2
     );
 
-    // Back up: only the missing items are read, in place
     site.down.store(false, std::sync::atomic::Ordering::SeqCst);
     assert!(library
         .read_missing(id, Some(site.clone()), Arc::new(GoesOn))

@@ -31,7 +31,6 @@ pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
     let product = readable_rs::extract(
         html,
         url_desc.url.as_str(),
-        // A book needs its sections above their sub-sections.
         ExtractOptions {
             keep_heading_hierarchy: true,
             ..ExtractOptions::default()
@@ -39,8 +38,6 @@ pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
     );
     let page_title = normalize_text(product.title.as_str());
     let page = parse_html_document(html);
-    // Re-parse readable-rs's HTML output with our internal DOM parser so
-    // readable-rs node types never leak beyond this point.
     let content = product
         .content
         .as_ref()
@@ -48,8 +45,6 @@ pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
     let mut description = normalize_text(product.excerpt.as_str());
     let content = content.map(|taken| {
         let content = main_content(&taken);
-        // If the description is a paragraph of the removed part, use the main
-        // content's first paragraph instead.
         let says = |part: &NodeRef| normalize_text(part.text_contents().as_str()).contains(description.as_str());
         if content != taken && says(&taken) && !says(&content) {
             description = content
@@ -232,7 +227,6 @@ mod tests {
             remove_title_heading(body.as_node(), titles);
             inner_html(body.as_node())
         };
-        // The table-of-contents entry has its own numbering and letter case. The id is kept.
         assert_eq!(
             cleaned(
                 r##"<p>intro</p><h1 id="top"><a href="#top">What Is Ownership?</a></h1><h2>Rules</h2>"##,
@@ -240,12 +234,10 @@ mod tests {
             ),
             r#"<p>intro</p><div id="top"></div><h2>Rules</h2>"#
         );
-        // The title is searched for among the top-level headings, at any position.
         assert_eq!(
             cleaned(r#"<h2>Menu</h2><h1>My Post</h1><p>text</p>"#, &["My Post"]),
             r#"<h2>Menu</h2><p>text</p>"#
         );
-        // A sub-section that happens to have the same name as the title is not a repeat of it.
         let kept = r#"<h2>Intro</h2><h2>My Post</h2><h1>2024</h1>"#;
         assert_eq!(cleaned(kept, &["My Post", "", "Chapter 2024 in review"]), kept);
     }
@@ -317,8 +309,6 @@ mod tests {
             read.description
         );
 
-        // When most of the extracted text is outside the element the page marks,
-        // or when two elements are marked, the extracted content is unchanged.
         for taken in [
             format!("<div>{paragraph}{paragraph}</div><main>{paragraph}</main>"),
             format!("<main>{paragraph}</main><main>{paragraph}</main>"),

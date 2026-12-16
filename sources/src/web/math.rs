@@ -34,7 +34,6 @@ pub(crate) fn with_formulas_as_mathml(html: &str) -> Cow<'_, str> {
     let page = parse_html_document(html);
     let tex = LatexToMathML::new(MathCoreConfig::default(), vec![]).ok();
     for drawing in elements(&page, DRAWINGS) {
-        // A rendering nested inside another one was already replaced along with it.
         if !in_document(&drawing) {
             continue;
         }
@@ -43,7 +42,6 @@ pub(crate) fn with_formulas_as_mathml(html: &str) -> Cow<'_, str> {
             drawing.detach();
         }
     }
-    // MathJax 2's TeX that is not rendered yet, and the preview it shows while rendering.
     for script in elements(&page, r#"script[type^="math/tex"]"#) {
         let display = script
             .attr_value("type")
@@ -72,7 +70,6 @@ fn in_document(node: &NodeRef) -> bool {
 /// MathML converted from its TeX. Returns `None` when it contains neither.
 fn formula_of(page: &NodeRef, drawing: &NodeRef, tex: Option<&LatexToMathML>) -> Option<NodeRef> {
     let id = drawing.attr_value("id").unwrap_or_default();
-    // MathJax 2 keeps the TeX in a script after the rendering, with an id derived from it.
     let script = id
         .strip_suffix("-Frame")
         .and_then(|name| elements(page, &format!(r#"script[id="{name}"]"#)).into_iter().next());
@@ -325,7 +322,6 @@ fn text_of(node: &NodeRef) -> String {
             .unwrap_or_default()
     };
     match name {
-        // Without the variation selectors, which only select a glyph's style.
         "mi" | "mn" | "mtext" | "ms" => node
             .text_contents()
             .chars()
@@ -348,7 +344,6 @@ fn text_of(node: &NodeRef) -> String {
         "msup" => format!("{}{}", part(0), script(&part(1), Script::Super)),
         "mover" => {
             let over = part(1);
-            // An accent modifies its base: a bar, a hat, a dot, an arrow.
             if node.attr_value("accent").as_deref() == Some("true") || over.chars().count() == 1 {
                 format!("{}{}", part(0), over)
             } else {
@@ -377,7 +372,6 @@ fn text_of(node: &NodeRef) -> String {
             .map(|cell| normalize_text(&text_of(cell)))
             .collect::<Vec<_>>()
             .join(", "),
-        // Text between the elements of a row is the page's layout, not content.
         _ => children.iter().map(text_of).collect(),
     }
 }
@@ -404,7 +398,6 @@ fn script(text: &str, kind: Script) -> String {
     if matches!(kind, Script::Super) && text.chars().all(|c| matches!(c, '′' | '″' | '\'')) {
         return text.to_string();
     }
-    // A subscript or superscript is written without spaces: `i+1` has none to keep.
     let unicode: Option<String> = text
         .chars()
         .filter(|c| !c.is_whitespace())
@@ -505,7 +498,6 @@ mod tests {
             maths.iter().map(|math| attribute(math, "alttext")).collect::<Vec<_>>(),
             written
         );
-        // The converter supports the TeX of every formula: none is left as its source.
         let as_source: Vec<String> = maths
             .iter()
             .filter(|math| {
@@ -535,7 +527,6 @@ mod tests {
 
     #[test]
     fn mathjax_2_formulas_keep_their_mathml_and_their_tex() {
-        // One formula that MathJax has not rendered yet: only its TeX is available.
         let html = note("https://notes.example/posts/inside-a-recurrent-cell");
         let written: Vec<String> = elements(&parse_html_document(&html), r#"script[type^="math/tex"]"#)
             .iter()

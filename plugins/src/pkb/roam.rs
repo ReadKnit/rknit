@@ -189,7 +189,6 @@ impl RoamSectionBuilder<'_> {
     }
 
     fn build_tree(&mut self, blocks: &[Block]) -> Vec<RoamBlock> {
-        // Stack of `(heading_level, RoamBlock)` so subordinate blocks nest under active headings
         let mut root: Vec<RoamBlock> = Vec::new();
         let mut stack: Vec<(u8, RoamBlock)> = Vec::new();
 
@@ -317,7 +316,6 @@ impl RoamSectionBuilder<'_> {
             if row.is_empty() {
                 continue;
             }
-            // Roam encodes each row as a singly-linked chain of child blocks: col0 -> col1 -> col2
             let mut chain: Option<RoamBlock> = None;
             for cell in row.iter().rev() {
                 let cell_uid = self.extra_uid("cell");
@@ -356,7 +354,6 @@ impl RoamSectionBuilder<'_> {
                 Inline::Styled { style, content } => {
                     let (open, close) = match style {
                         Style::Strong => ("**", "**"),
-                        // Roam uses `__italic__` for italics
                         Style::Emphasis => ("__", "__"),
                         Style::Strikethrough => ("~~", "~~"),
                         Style::Superscript => ("^^", "^^"),
@@ -416,8 +413,6 @@ impl RoamSectionBuilder<'_> {
                     out.push_str(&format!("[{}]({})", display, local));
                 }
                 Inline::Image { source, alt } => match source {
-                    // A Roam graph is one JSON file and cannot contain images, so an image stored
-                    // in the document is replaced by its description
                     ImageSource::Asset { .. } => out.push_str(alt.trim()),
                     ImageSource::Remote { url, .. } => out.push_str(&format!("![{}]({})", alt.trim(), url)),
                 },
@@ -428,7 +423,6 @@ impl RoamSectionBuilder<'_> {
                     if clean_tex.is_empty() {
                         out.push_str(text);
                     } else {
-                        // Roam uses `$$...$$` for KaTeX formulas
                         out.push_str(&format!("$${}$$", clean_tex));
                     }
                 }
@@ -468,8 +462,6 @@ impl RendererPlugin for RoamJson {
         let file_key_of = |order: u16, _: &Section| format!("sec-{}", order);
         let page_title_of = |order: u16, section: &Section| {
             let sec = safe_note_title(&section.title, "Chapter");
-            // A Roam namespace: the book's page lists its sections. Roam identifies a page by its
-            // title, so the number distinguishes two sections that have the same title.
             format!("{}/{:0digits$} {}", book_title, order, sec, digits = digits)
         };
 
@@ -504,7 +496,6 @@ impl RendererPlugin for RoamJson {
 
         let mut pages: Vec<RoamPage> = Vec::with_capacity(sections.len() + 1);
 
-        // Book index page
         let mut index_children = Vec::new();
         if !document.details.author.trim().is_empty() {
             index_children.push(RoamBlock {
@@ -574,7 +565,6 @@ impl RendererPlugin for RoamJson {
             children: index_children,
         });
 
-        // Section pages
         for (idx, section) in sections.iter().enumerate() {
             let mut children = Vec::new();
             let file_key = &file_keys[idx];
@@ -747,7 +737,6 @@ mod tests {
         assert_eq!(parsed[1]["title"], "Roam Handbook/01 Overview");
         assert_eq!(parsed[2]["title"], "Roam Handbook/02 Details");
 
-        // Paragraph nested inside heading `Architecture`'s children
         let arch = parsed[1]["children"]
             .as_array()
             .unwrap()
@@ -758,7 +747,6 @@ mod tests {
         let child_str = arch["children"][0]["string"].as_str().unwrap();
         assert!(child_str.contains("$$E_0 = mc^2$$"), "{}", child_str);
 
-        // Target block's 9-char uid matches the `((uid))` reference in Overview
         let target_blk = parsed[2]["children"]
             .as_array()
             .unwrap()
@@ -773,15 +761,12 @@ mod tests {
             child_str
         );
 
-        // The graph cannot contain images, so an image stored in the document is replaced by its
-        // description
         assert!(parsed[2]["children"]
             .as_array()
             .unwrap()
             .iter()
             .any(|b| b["string"] == "Error plot"));
 
-        // Table rendered as `{{[[table]]}}` with chained column blocks
         let table_blk = parsed[2]["children"]
             .as_array()
             .unwrap()
@@ -887,8 +872,6 @@ mod tests {
                 uid_of("**Tally**")
             )
         );
-        // A list that starts at the largest start number continues counting past it, and a code
-        // block's fence is longer than any run of backticks in it
         let written: Vec<&str> = blocks.iter().map(|b| b["string"].as_str().unwrap()).collect();
         assert!(
             written.ends_with(&["4294967295. last", "4294967296. ````plain text\na ``` b\n````"]),

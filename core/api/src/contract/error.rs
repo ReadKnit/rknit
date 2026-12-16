@@ -107,7 +107,6 @@ mod tests {
         for status in [400, 401, 403, 405, 451] {
             assert_eq!(ErrorCode::of_http_status(status), ErrorCode::Unspecified, "{}", status);
         }
-        // A refusal is 403 or 429, whether or not a retry may help
         let refused = |status| Error::of_http_status(String::new(), status, None).refused;
         assert!(refused(403) && refused(429) && !refused(401) && !refused(404) && !refused(503));
     }

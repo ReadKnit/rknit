@@ -40,7 +40,6 @@ impl RendererPlugin for TextPack {
     ) -> Result<Rendering> {
         let mut archive = ZipArchive::new();
 
-        // Map `Images/foo.png` -> `assets/foo.png` (disambiguating duplicate basenames)
         let mut asset_map: HashMap<String, String> = HashMap::new();
         let mut used_names: HashSet<String> = HashSet::new();
         for asset in &document.assets {
@@ -187,7 +186,6 @@ fn build_textpack_markdown(document: &Document, asset_map: &HashMap<String, Stri
     let sections = sections_in_order(document);
     let links = Links::new(document, |order, _| format!("__sec_{}__", order));
 
-    // Pre-scan which internal anchors are actually targeted so only linked anchors emit `<a id>`
     let mut linked_anchors = HashSet::new();
     for section in &sections {
         visit_inlines(&section.blocks, &mut |inline| {

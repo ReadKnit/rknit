@@ -66,7 +66,6 @@ pub(crate) fn safe_note_title(raw: &str, fallback: &str) -> String {
             break;
         }
     }
-    // A replaced character at either end ("What Is a Tally?") must not leave a dash behind
     let trimmed = cleaned.trim_matches(|c: char| c == '.' || c == '-' || c.is_whitespace());
     if trimmed.is_empty() {
         fallback.to_string()
@@ -199,7 +198,6 @@ fn wikilink(target_stem: Option<&str>, subpath: Option<&str>, label: &str) -> St
         (None, Some(sub)) => format!("#{}", sub),
         (None, None) => String::new(),
     };
-    // A bracket in the alias would end the link early
     let clean_label = label
         .replace('|', "\\|")
         .replace(['\n', '\r', '[', ']'], " ")
@@ -325,7 +323,6 @@ impl ObsidianWriter<'_> {
 
         match block_id {
             Some(bid) if !body.is_empty() => match &block.kind {
-                // Obsidian requires block IDs for fenced code, tables, lists, and quotes on their own line
                 BlockKind::Code { .. } | BlockKind::Table { .. } | BlockKind::List { .. } | BlockKind::Quote { .. } => {
                     format!("{}\n\n^{}", body, bid)
                 }
@@ -389,7 +386,6 @@ impl ObsidianWriter<'_> {
             .map(|r| {
                 r.iter()
                     .map(|cell| {
-                        // Inside GFM table cells, pipes inside wikilinks/embeds must be escaped as `\|`
                         self.inlines(&cell.content, true)
                             .lines()
                             .map(str::trim)
@@ -481,12 +477,7 @@ impl ObsidianWriter<'_> {
                             plain_label.trim()
                         };
                         let wl = wikilink(stem_opt, subpath.as_deref(), label);
-                        out.push_str(&if in_table {
-                            // Obsidian requires `\|` before alias inside Markdown table cells
-                            wl.replacen('|', "\\|", 1)
-                        } else {
-                            wl
-                        });
+                        out.push_str(&if in_table { wl.replacen('|', "\\|", 1) } else { wl });
                         return;
                     }
                 }
@@ -652,7 +643,6 @@ impl RendererPlugin for ObsidianVault {
             anchors_by_file.insert(file.clone(), map);
         }
 
-        // Record which non-heading `^block-id` anchors are actually targeted by links
         let mut linked_blocks_by_file: HashMap<String, HashSet<String>> = HashMap::new();
         for (section, file) in sections.iter().zip(&files) {
             visit_inlines(&section.blocks, &mut |inline| {
@@ -689,7 +679,6 @@ impl RendererPlugin for ObsidianVault {
             } else {
                 section.title.trim()
             };
-            // A section that specifies no author or language is credited with the book's
             let own_or = |own: &String, books: &String| {
                 if own.trim().is_empty() {
                     books.clone()
@@ -874,8 +863,6 @@ mod tests {
         let second = std::str::from_utf8(&mem.files["02 Borrowing.md"]).unwrap();
         assert!(second.contains("## The Borrow Rules"));
         assert!(second.contains("Important detail. ^note-box"), "{}", second);
-        // A line of a paragraph is read as text, a code span directly after another does not form
-        // one longer span, and a bracket does not end a link's alias
         assert!(
             second
                 .contains("\n\\#not-a-tag, then `a`<code>b|c</code>\\\n\\> no quote, [[01 What Is a Tally|see  1]]\n"),

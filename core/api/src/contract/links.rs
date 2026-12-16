@@ -54,8 +54,6 @@ impl Links {
     /// document does not contain that page.
     pub fn target(&self, href: &str) -> Option<Target> {
         let (order, file) = self.files.get(&page_key(href))?;
-        // A link's fragment is percent-encoded. The anchor it names was
-        // cleaned like every other anchor
         let fragment = href.split_once('#').map(|(_, fragment)| fragment).unwrap_or("");
         let id = anchor_id(&percent_encoding::percent_decode_str(fragment).decode_utf8_lossy());
         Some(Target {

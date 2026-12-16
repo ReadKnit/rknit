@@ -230,8 +230,6 @@ impl Html<'_> {
                     push_escaped(text, false, out);
                     out.push_str("</code>");
                 }
-                // HTML does not allow a link inside a link, so the inner link is written as its
-                // text
                 Inline::Link { content, .. } if in_link => self.inlines(content, true, out),
                 Inline::Link { href, content } => {
                     out.push_str("<a");
@@ -263,7 +261,6 @@ impl Html<'_> {
                 },
                 Inline::LineBreak => out.push_str("<br />"),
                 Inline::Anchor { id } => anchor_marker("span", id, out),
-                // Set `alttext` (TeX source if present, else plain text) for readers that do not render MathML
                 Inline::Math {
                     mathml,
                     tex,

@@ -105,12 +105,8 @@ fn render_notion_markdown(blocks: &[Block], current_file: &str, assets_prefix: &
         _ => {}
     });
 
-    // Empty `linked_anchors` suppresses raw `<a id="..."></a>` tags that Notion prints literally
     let no_anchors = HashSet::new();
     let mut md = Markdown {
-        // A link to another page of the book points to that page, because Notion does not follow an
-        // anchor into another page. A link to an anchor on the current page keeps its `#id`, and
-        // any other link is unchanged.
         href: &|href| match links.target(href) {
             None => href.to_string(),
             Some(Target { file, id: Some(id), .. }) if file == current_file => format!("#{}", id),
@@ -168,7 +164,6 @@ impl RendererPlugin for NotionZip {
         };
         let links = Links::new(document, file_of);
 
-        // Root `<Book>.md` page
         let book_title = if document.details.title.trim().is_empty() {
             book_folder.as_str()
         } else {
@@ -218,7 +213,6 @@ impl RendererPlugin for NotionZip {
         write_root_toc(&document.sections, 0, &mut toc_order, &paths_by_order, &mut root_md);
         archive.write(&root_md_path, root_md.as_bytes())?;
 
-        // `Chapters.csv` Notion database table
         let mut csv = String::from("Order,Title,Author,Published,Source,Page\n");
         for (section, order) in sections.iter().zip(1u16..) {
             let file_path = file_of(order, section);
@@ -242,7 +236,6 @@ impl RendererPlugin for NotionZip {
                 csv_escape(&file_path),
             ));
 
-            // Write each subpage `.md`
             let mut page = format!("# {}\n", escape_text(&title));
             let mut credits = Vec::new();
             if !author.is_empty() {
@@ -377,7 +370,6 @@ mod tests {
             csv.contains("3,Subpage,Ahmed,2026-12-01,https://site.example/p1-sub,Notion Guide/02 Part 1/03 Subpage.md")
         );
 
-        // A section without a title is listed the same way it is headed: by its position
         let mut root = String::new();
         zip.by_name("Notion Guide.md")
             .unwrap()
@@ -395,7 +387,6 @@ mod tests {
             .read_to_string(&mut p1)
             .unwrap();
         assert!(p1.contains("[Subpage](02%20Part%201/03%20Subpage.md)"), "{}", p1);
-        // A link that points to no page of the book is unchanged
         assert!(p1.contains("[Call](tel:+15550100)[Notes](notes.html#more)"), "{}", p1);
         assert!(!p1.contains("<a id="));
 

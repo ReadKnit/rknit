@@ -171,7 +171,6 @@ fn text_without_title_heading(content: &kuchikikiki::NodeRef, chapter: &Section)
     if let Some(heading) = title_heading {
         heading.as_node().detach();
     }
-    // When the page marks its main content exactly once, that content is the chapter
     let all = without_whitespace(content.text_contents().as_str());
     let mains: Vec<String> = content
         .select("main, [role=main]")
@@ -225,8 +224,6 @@ fn section_links(site: Site, book: &Document) -> Vec<SectionLink> {
                 from: *from_order,
                 to: to_order,
                 section_text: if is_title_of(section.text_contents().as_str(), to) {
-                    // The page's title heading is not in the chapter, because the exporters write
-                    // the title. Its id remains as an empty anchor where the heading was.
                     String::new()
                 } else {
                     without_whitespace(section.text_contents().as_str())
@@ -287,8 +284,6 @@ fn fetched_book_follows_the_sitemap_and_its_links() {
         let urls = site.sitemap();
         let chapters = sections_in_order(book);
 
-        // The sitemap's pages in order, then the appendix of the kept pages
-        // they link to, when there are any
         let listed = &book.sections[..urls.len()];
         assert_eq!(
             listed.iter().map(|c| c.attribution.source.as_str()).collect::<Vec<_>>(),
@@ -299,18 +294,15 @@ fn fetched_book_follows_the_sitemap_and_its_links() {
                 let appendix = &book.sections[urls.len()];
                 assert_eq!(appendix.attribution.source, "");
                 assert_eq!(appendix.sections.len(), 4);
-                // Each referenced page is listed in the appendix by its source URL
                 for referenced in &appendix.sections {
                     assert!(
                         content_html(appendix).contains(format!("href=\"{}\"", referenced.attribution.source).as_str())
                     );
                 }
             }
-            // Every kept chapter is in the sitemap already
             Site::Handbook => assert_eq!(book.sections.len(), urls.len()),
         }
 
-        // Images point to the downloaded images, each of which is an asset
         let assets: HashSet<&str> = book.assets.iter().map(|a| a.path.as_str()).collect();
         assert!(book.assets.iter().all(|asset| !asset.data.is_empty()));
         let mut local_images = 0;
@@ -318,11 +310,9 @@ fn fetched_book_follows_the_sitemap_and_its_links() {
             let doc = kuchikikiki::parse_html().one(content_html(chapter).as_str());
             for img in doc.select("img").unwrap() {
                 let src = img.attributes.borrow().get("src").unwrap().to_string();
-                // Every image of the test sites is downloaded: none remains a remote URL
                 assert!(assets.contains(src.as_str()), "{} is not an asset", src);
                 local_images += 1;
             }
-            // None of the source site's styling remains
             assert!(doc.select("[style]").unwrap().next().is_none());
             for classed in doc.select("[class]").unwrap() {
                 let class = classed.attributes.borrow().get("class").unwrap().to_string();
@@ -335,8 +325,6 @@ fn fetched_book_follows_the_sitemap_and_its_links() {
 
 #[test]
 fn cleanup_keeps_the_readable_text_in_its_order() {
-    // Cleaned chapter text must match the original extracted article text in
-    // order, excluding the stripped duplicate title heading and surrounding chrome.
     for site in SITES {
         for chapter in sections_in_order(site.book()) {
             if chapter.attribution.source.is_empty() {
@@ -350,7 +338,6 @@ fn cleanup_keeps_the_readable_text_in_its_order() {
             );
             assert_same_text(
                 html_text(content_html(chapter).as_str()).as_str(),
-                // readable-rs's content as HTML, parsed with the test's own parser
                 text_without_title_heading(
                     &kuchikikiki::parse_html().one(readable.content.unwrap().to_string()),
                     chapter,
@@ -364,7 +351,6 @@ fn cleanup_keeps_the_readable_text_in_its_order() {
 
 #[test]
 fn no_chapter_repeats_its_title_as_a_heading() {
-    // The exporters write the title, so the page's own title heading must not follow it
     for site in SITES {
         for chapter in sections_in_order(site.book()) {
             let headings = kuchikikiki::parse_html()
@@ -400,8 +386,6 @@ fn heading_levels(html: &str) -> std::collections::BTreeMap<String, i32> {
 
 #[test]
 fn chapters_keep_the_outline_of_their_page() {
-    // A chapter's own heading is demoted to make room for the book's title, and every heading under
-    // it is demoted by the same amount. Sections stay above their sub-sections, as on the page.
     let mut chapters_with_an_outline = 0;
     for chapter in sections_in_order(Site::Handbook.book()) {
         let on_the_page =
@@ -432,8 +416,6 @@ fn code_blocks(html: &str) -> Vec<String> {
 
 #[test]
 fn code_blocks_keep_their_text_exactly() {
-    // Whitespace and line breaks are significant in code blocks, so cleanup,
-    // HTML rendering, and Markdown export must preserve extracted code verbatim.
     for site in SITES {
         let book = site.book();
         let out = TempDir::new().unwrap();
@@ -453,7 +435,6 @@ fn code_blocks_keep_their_text_exactly() {
             let expected = code_blocks(readable.content.unwrap().to_string().as_str());
             assert_eq!(code_blocks(content_html(chapter).as_str()), expected);
 
-            // Verify every code block matches the original source page verbatim, including line breaks.
             let on_the_page = code_blocks(page.as_str());
             for block in &expected {
                 assert!(
@@ -478,7 +459,6 @@ fn code_blocks_keep_their_text_exactly() {
                     _ => {}
                 }
             }
-            // A fence ends its last line; blank lines around the code are not code
             let trimmed = |blocks: &[String]| -> Vec<String> {
                 blocks
                     .iter()
@@ -495,7 +475,6 @@ fn code_blocks_keep_their_text_exactly() {
 
 #[test]
 fn the_handbooks_chapters_link_to_sections_of_each_other() {
-    // The anchor checks on the exports below rely on this
     assert!(section_links(Site::Tutorials, Site::Tutorials.book()).is_empty());
     assert!(section_links(Site::Handbook, Site::Handbook.book()).len() >= 5);
 }
@@ -533,17 +512,14 @@ fn markdown_export_is_linked_end_to_end() {
         on_disk.sort();
         assert_eq!(on_disk, files);
 
-        // The index links every chapter, in reading order
         assert_eq!(markdown_destinations(read("README.md").as_str()), files);
 
         let mut links_between_chapters = 0;
         let mut images = 0;
-        // (from, to, the text of the line a link's anchor sits on)
         let mut landed: BTreeSet<(u16, u16, String)> = BTreeSet::new();
         for (file, (order, chapter)) in files.iter().zip(&chapters) {
             for destination in markdown_destinations(read(file).as_str()) {
                 if destination.contains("://") || destination.starts_with("mailto:") {
-                    // No link to another chapter of the book may remain an external URL (a chapter's own Source link still points to its page)
                     let page = destination.split('#').next().unwrap();
                     assert!(
                         chapters.iter().all(|(_, c)| c.attribution.source != page)
@@ -585,7 +561,6 @@ fn markdown_export_is_linked_end_to_end() {
             }
         }
 
-        // Each link to a section points to the line of that section
         let expected: BTreeSet<(u16, u16, String)> = section_links(site, book)
             .into_iter()
             .map(|link| (link.from, link.to, link.section_text))
@@ -596,7 +571,6 @@ fn markdown_export_is_linked_end_to_end() {
             Site::Tutorials => {
                 assert!(links_between_chapters > 0);
                 assert!(images > 0);
-                // The site marks its Swift code blocks, and the fences keep that language
                 assert!(files.iter().any(|file| read(file).contains("\n```swift\n")));
             }
             Site::Handbook => {
@@ -673,7 +647,6 @@ fn epub_export_is_linked_end_to_end() {
             }
         }
 
-        // Each link to a section points to that section
         let expected: BTreeSet<(u16, u16, String)> = section_links(site, book)
             .into_iter()
             .map(|link| (link.from, link.to, link.section_text))
@@ -744,7 +717,6 @@ fn formulas_drawn_by_a_script_are_read_as_math_and_every_format_shows_them() {
     };
     let chapter = &book.sections[0];
 
-    // The note's table: its header and first column are formulas
     let table = chapter
         .blocks
         .iter()
@@ -762,7 +734,6 @@ fn formulas_drawn_by_a_script_are_read_as_math_and_every_format_shows_them() {
     assert_eq!(formulas(&[block]), ["B_0", "W_0"]);
     assert_eq!(formulas(&chapter.blocks).len(), 41);
 
-    // The EPUB contains MathML, declares it, and passes EPUBCheck
     let out = TempDir::new().unwrap();
     let epub_path = out.path().join("book.epub");
     let epub = Epub {
@@ -781,7 +752,6 @@ fn formulas_drawn_by_a_script_are_read_as_math_and_every_format_shows_them() {
     ));
     assert_valid_epub(&epub_path);
 
-    // Markdown writes the TeX of its math, and plain text writes the nearest text
     let markdown = content_markdown(chapter);
     assert!(markdown.contains("| $B_0$ on $W_0$ |"), "{}", markdown);
     assert!(plain_text(&chapter.blocks).contains("B₀ on W₀"));
@@ -826,7 +796,6 @@ fn chunks_export_preserves_structure_citations_and_image_descriptions_within_tok
             assert!(!chunk.heading_path.is_empty());
         }
 
-        // At least one chunk carries downloaded image asset metadata + inline alt description
         assert!(chunks.iter().any(|c| {
             c.images
                 .iter()
@@ -854,20 +823,16 @@ fn the_plugins_a_client_registers_export_alone_and_all_together_end_to_end() {
         }
         assert!(plugin_named(&registered, "asciidoc").is_none());
 
-        // A single-file plugin exports directly under its emitted filename.
         let single_html = rknit_core::export(book, plugin_named(&registered, "html").unwrap(), &()).unwrap();
         assert_eq!(single_html.filename, "Saved Pages.html");
         let html_str = std::str::from_utf8(&single_html.bytes).unwrap();
         assert!(html_str.contains("data:image/"));
 
-        // A multi-file plugin zips its files inside a folder named after the book
-        // as `<title>.<plugin-id>.zip`.
         let markdown = rknit_core::export(book, plugin_named(&registered, "markdown").unwrap(), &()).unwrap();
         assert_eq!(markdown.filename, "Saved Pages.markdown.zip");
         let zipped = zip::ZipArchive::new(std::io::Cursor::new(&markdown.bytes)).unwrap();
         assert!(zipped.file_names().any(|name| name == "Saved Pages/README.md"));
 
-        // Combined export bundles all ten formats into one `.zip`, organized by group folder.
         let exporting: Vec<Exporting> = registered
             .iter()
             .map(|(group, plugin)| Exporting {

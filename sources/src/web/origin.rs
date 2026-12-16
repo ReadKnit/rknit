@@ -282,7 +282,6 @@ mod tests {
         assert_eq!(origin.excluded, ["http://example.com/book/two"]);
         assert!(origin.follow_internal_links && origin.links.is_none() && origin.picked.is_none());
         assert_eq!(origin.json(), kept);
-        // A document stored with no source.
         assert!(Origin::of("null").is_err());
     }
 
@@ -305,7 +304,6 @@ mod tests {
             origin.pages_unasked(&closed).unwrap_err().cause,
             "The site's robots.txt asks programs not to fetch http://example.com/book/: it is checked only when you ask"
         );
-        // When the user requests it, the page is read as before.
         assert!(!origin.pages(&closed).unwrap().is_empty());
     }
 
@@ -328,7 +326,6 @@ mod tests {
         let origin = Origin {
             address: "http://example.com/book/".to_string(),
             toc: "navigation".to_string(),
-            // The site uses a different label now.
             toc_label: "What it was called".to_string(),
             excluded: vec![
                 "http://example.com/book/one".to_string(),
@@ -336,7 +333,6 @@ mod tests {
             ],
             ..Default::default()
         };
-        // The pages nested under an excluded page take its position.
         assert_eq!(
             in_order(&origin.pages(&site()).unwrap()),
             [
@@ -359,7 +355,6 @@ mod tests {
             (origin.toc.as_str(), origin.toc_label.as_str()),
             ("navigation", contents.label.as_str())
         );
-        // The first read, with the pages already available, and a later one, discovered again.
         let kept = [
             "http://example.com/book/one",
             "http://example.com/book/one/a",
@@ -394,8 +389,6 @@ mod tests {
                 "http://example.com/book/four"
             ]
         );
-        // Arranged by hand, with a link added among them. The pages the page
-        // lists that are neither among them nor excluded come after.
         let page = |url: &str| UrlDesc {
             url: url.to_string(),
             ..Default::default()
@@ -418,7 +411,6 @@ mod tests {
                 "http://example.com/book/four"
             ]
         );
-        // With every listed page excluded, the arranged pages are the document's pages.
         origin
             .excluded
             .extend(["two", "three", "four"].map(|name| format!("http://example.com/book/{}", name)));

@@ -8,15 +8,10 @@ license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-# Built for its client by a script in this repository. Not published to
-# crates.io.
 publish = false
 
 [lib]
 name = "rknit_ffi"
-# A static library for apps and a dynamic library for the bindings generator.
-# There is no Rust library type, so the static library is linked as a whole
-# with link-time optimization.
 crate-type = ["staticlib", "cdylib"]
 
 [dependencies]

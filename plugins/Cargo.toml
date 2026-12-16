@@ -18,9 +18,6 @@ htmlescape.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
-# The tests fetch the test sites into a library, then export them in every
-# format. rknit-core and rknit-sources are path-only dev-dependencies, so
-# the published crate does not require them.
 [dev-dependencies]
 rknit-core = { path = "../core/core" }
 rknit-sources = { path = "../sources" }

@@ -50,8 +50,6 @@ fn a_books_contents_page_gives_its_chapters_with_their_nesting() {
 
     let candidates = toc_candidates_in_page(html.as_str(), url.as_str());
 
-    // The page is only the contents list, so there is one candidate, and it
-    // contains every chapter the page links to.
     assert_eq!(candidates.len(), 1);
     let toc = &candidates[0];
     assert_eq!(toc.source, TocSource::Navigation);
@@ -60,7 +58,6 @@ fn a_books_contents_page_gives_its_chapters_with_their_nesting() {
     assert_eq!(found, site_links(html.as_str(), url.as_str()));
     assert_eq!(toc.url_count as usize, found.len());
 
-    // Chapter 4 contains its three sections, in the book's order.
     let chapter_4 = toc
         .urls
         .iter()
@@ -82,7 +79,6 @@ fn a_books_contents_page_gives_its_chapters_with_their_nesting() {
 fn a_chapter_with_a_scripted_sidebar_advertises_the_same_tree_as_the_contents_page() {
     let url = handbook("ch04-01-what-is-a-tally.html");
     let html = saved_page(HANDBOOK, url.as_str());
-    // Only the site search can load the sidebar's noscript iframe.
     assert!(toc_candidates_in_page(html.as_str(), url.as_str()).is_empty());
     let site = DownloaderFromLocalCache {
         site: HANDBOOK,
@@ -107,15 +103,12 @@ fn a_tutorials_archive_gives_every_tutorial() {
     let mut found = HashSet::new();
     all_urls(&candidates[0].urls, &mut found);
     assert_eq!(found, site_links(html.as_str(), url));
-    // Including the five that the user used to select by hand.
     let selected = sitemap_from_html_str(SITEMAP_CONTAINER, TUTORIALS_URL);
     assert!(selected.iter().all(|url| found.contains(&url.url)));
 }
 
 #[test]
 fn an_article_page_proposes_only_its_small_menus() {
-    // A tutorial is not a contents page. Its candidates are the site's menus
-    // and its related-tutorials box, and none of them has enough links for a book.
     let url = "https://www.tutorials.example/3107-testing-view-models";
     let html = saved_page(TUTORIALS, url);
 

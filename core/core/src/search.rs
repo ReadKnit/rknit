@@ -137,7 +137,6 @@ fn excerpt(highlighted: &str) -> Vec<ExcerptPart> {
     let chars: Vec<char> = text.chars().collect();
     let first = chars.iter().position(|c| *c == OPEN).unwrap_or(0);
     let mut start = first.saturating_sub(BEFORE);
-    // Start at the beginning of a word, unless that would cut the match itself
     while start > 0 && start < first && chars[start - 1] != ' ' {
         start += 1;
     }

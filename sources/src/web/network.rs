@@ -175,7 +175,6 @@ mod tests {
         let future = httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(120));
         let delay = retry_after(&future).unwrap();
         assert!(delay > Duration::from_secs(115) && delay <= Duration::from_secs(120));
-        // A date in the past requires no wait.
         assert_eq!(retry_after("Wed, 21 Oct 2015 07:28:00 GMT"), Some(Duration::ZERO));
         assert_eq!(retry_after("soon"), None);
         assert_eq!(retry_after("Wed, 31 Feb 2024 10:00:00 GMT"), None);

@@ -43,7 +43,6 @@ mkdir -p "$(dirname "${out}")"
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
 
-# Scope cargo-about to the target triple of this binding build.
 config="${work}/about.toml"
 cp "${bindings}/about.toml" "${config}"
 printf '\ntargets = ["%s"]\n' "${target}" >> "${config}"
@@ -73,9 +72,6 @@ TEMPLATE
 
 cd "${root}"
 cargo about generate --locked --config "${config}" --manifest-path "${manifest}" "${template}" -o "${out}"
-# Remove any license section left with no third-party crates (ReadKnit's own MIT crates are excluded above).
 perl -0pi -e 's/^## <a id=[^\n]*\n(?:(?!^## <a id=|^- \[).)*?```\n.*?\n```\n\n//msg' "${out}"
-# Keep each SPDX anchor id unique: multiple crates with distinct copyright texts
-# share an id, so keep <a id="..."> only on the first section for each id.
 perl -pi -e 's/^(## )<a id="([^"]+)"><\/a>/$seen{$2}++ ? $1 : "$1<a id=\"$2\"><\/a>"/e' "${out}"
 echo "Wrote ${out}"

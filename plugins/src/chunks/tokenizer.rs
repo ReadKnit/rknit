@@ -122,7 +122,6 @@ impl Tokenizer for HeuristicTokenizer {
         let mut chars = text.chars().peekable();
         while let Some(c) = chars.next() {
             if c.is_whitespace() {
-                // Newlines beyond a single space-like separator often form a token
                 let mut newlines = usize::from(c == '\n');
                 while let Some(&next) = chars.peek() {
                     if next.is_whitespace() {
@@ -149,7 +148,6 @@ impl Tokenizer for HeuristicTokenizer {
                         break;
                     }
                 }
-                // Short words (1-5 chars) are 1 token; longer words add 1 token per 5 chars
                 tokens += 1 + len.saturating_sub(1) / 5;
             } else if c.is_numeric() {
                 let mut digits = 1usize;
@@ -206,7 +204,6 @@ fn bpe_piece_count(piece: &[u8], ranks: &HashMap<Vec<u8>, u32>) -> usize {
     if piece.len() == 1 || ranks.contains_key(piece) {
         return 1;
     }
-    // Cap worst-case quadratic merge on huge unsegmented byte blobs (e.g. minified base64)
     if piece.len() > 192 {
         return piece.chunks(128).map(|part| bpe_piece_count(part, ranks)).sum();
     }
@@ -242,7 +239,6 @@ fn tiktoken_pieces(text: &str) -> Vec<(usize, usize)> {
     let mut i = 0usize;
     while i < text.len() {
         let rest = &text[i..];
-        // English contractions ('s, 't, 're, 've, 'm, 'll, 'd), case-insensitive
         if bytes[i] == b'\'' {
             let after = &rest[1..];
             let contraction_len = ["re", "ve", "ll", "RE", "VE", "LL"]
@@ -268,7 +264,6 @@ fn tiktoken_pieces(text: &str) -> Vec<(usize, usize)> {
         let mut chars = rest.char_indices().peekable();
         let (_, first) = chars.next().unwrap();
 
-        // Optional single non-newline, non-alphanumeric lead (often `' '` before a word) + letters
         if !matches!(first, '\r' | '\n') && !first.is_alphabetic() && !first.is_numeric() {
             if let Some(&(_, second)) = chars.peek() {
                 if second.is_alphabetic() {
@@ -300,7 +295,6 @@ fn tiktoken_pieces(text: &str) -> Vec<(usize, usize)> {
             spans.push((i, i + end));
             i += end;
         } else if first.is_numeric() {
-            // 1 to 3 digits per piece
             let mut count = 1usize;
             let mut end = rest.len();
             for (offset, ch) in chars {
@@ -314,7 +308,6 @@ fn tiktoken_pieces(text: &str) -> Vec<(usize, usize)> {
             spans.push((i, i + end));
             i += end;
         } else if first.is_whitespace() {
-            // Keep whitespace runs, leaving the final space attached to a following word when possible
             let mut ws_offsets = vec![(0usize, first)];
             let mut end = rest.len();
             for (offset, ch) in chars {
@@ -338,7 +331,6 @@ fn tiktoken_pieces(text: &str) -> Vec<(usize, usize)> {
                 i += end;
             }
         } else {
-            // Consume non-whitespace, non-alphanumeric symbols (a preceding space is emitted separately above)
             let mut end = rest.len();
             for (offset, ch) in chars {
                 if ch.is_whitespace() || ch.is_alphabetic() || ch.is_numeric() {
@@ -417,7 +409,6 @@ impl Tokenizer for TiktokenTokenizer {
                 used += piece_tokens;
                 last_end = end;
             } else {
-                // Slice within the boundary piece if nothing fit yet or budget remains
                 let remaining = max_tokens - used;
                 if remaining > 0 {
                     let sub = &text[start..end];
@@ -663,7 +654,6 @@ impl Tokenizer for HfJsonTokenizer {
         if self.added_tokens.is_empty() {
             return self.count_segment(text);
         }
-        // Match explicit non-special added tokens first, counting surrounding slices normally
         let mut total = 0usize;
         let mut cursor = 0usize;
         while cursor < text.len() {
@@ -673,7 +663,6 @@ impl Tokenizer for HfJsonTokenizer {
                 cursor += added.len();
                 continue;
             }
-            // No added token starts here, so the next one is further on
             let next_hit = self
                 .added_tokens
                 .iter()
@@ -951,7 +940,7 @@ fn wordpiece_word_count(
         return 0;
     }
     if word.chars().count() > max_input_chars_per_word {
-        return 1; // [UNK]
+        return 1;
     }
     if vocab.contains_key(word) {
         return 1;
@@ -974,11 +963,10 @@ fn wordpiece_word_count(
                 matched = true;
                 break;
             }
-            // Step back one UTF-8 character
             end = word[..end].char_indices().next_back().map_or(start, |(idx, _)| idx);
         }
         if !matched {
-            return 1; // Whole word falls back to single [UNK] token
+            return 1;
         }
     }
     sub_tokens
@@ -994,7 +982,6 @@ fn unigram_viterbi_count(text: &str, scores: &HashMap<String, f64>, max_token_by
         .chain(std::iter::once(text.len()))
         .collect();
     let n = boundaries.len() - 1;
-    // (best_log_prob, token_count)
     let mut best = vec![(f64::NEG_INFINITY, usize::MAX); n + 1];
     best[0] = (0.0, 0);
     const UNK_PENALTY: f64 = -20.0;
@@ -1017,7 +1004,6 @@ fn unigram_viterbi_count(text: &str, scores: &HashMap<String, f64>, max_token_by
                     best[j] = (candidate, base_count + 1);
                 }
             } else if j == i + 1 {
-                // Single-character unknown fallback keeps the lattice connected
                 let candidate = base_score + UNK_PENALTY;
                 if candidate > best[j].0 {
                     best[j] = (candidate, base_count + 1);
@@ -1041,11 +1027,8 @@ mod tests {
         let tok = HeuristicTokenizer;
         assert_eq!(tok.count(""), 0);
         assert!(tok.count("hello world") >= 2);
-        // Long CamelCase identifier splits into multiple subword tokens
         assert!(tok.count("ArtificialAnalysisIntelligenceIndex") >= 5);
-        // Six digits split into two 3-digit tokens
         assert_eq!(tok.count("123456"), 2);
-        // Prefix and suffix budgets slice cleanly on UTF-8 boundaries
         let sample = "Alpha beta gamma delta epsilon zeta eta theta";
         let end = tok.prefix_within(sample, 4);
         assert!(end > 0 && end < sample.len());
@@ -1075,7 +1058,6 @@ mod tests {
             .collect();
         let tok = TiktokenTokenizer::from_bytes("custom_tiktoken", file.as_bytes()).unwrap();
         assert_eq!(tok.name(), "custom_tiktoken");
-        // "tally" merges completely to 1 token, " tally" merges completely to 1 token
         assert_eq!(tok.count("tally tally"), 2);
         let end = tok.prefix_within("tally tally tally", 2);
         assert_eq!(&"tally tally tally"[..end], "tally tally");
@@ -1093,7 +1075,6 @@ mod tests {
             }
         }"###;
         let wp = HfJsonTokenizer::from_bytes("wp", wordpiece.as_bytes()).unwrap();
-        // "Playing" -> "play" + "##ing" (2), "tallies" -> "tall" + "##ies" (2), "." -> "." (1)
         assert_eq!(wp.count("Playing tallies."), 5);
 
         let bpe = r#"{
@@ -1115,7 +1096,6 @@ mod tests {
             }
         }"#;
         let uni_tok = HfJsonTokenizer::from_bytes("unigram", unigram.as_bytes()).unwrap();
-        // "readknit" -> "▁read" + "knit" = 2 tokens
         assert_eq!(uni_tok.count("readknit"), 2);
     }
 }

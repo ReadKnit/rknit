@@ -37,7 +37,6 @@ pub(super) fn download_images(
     downloader: &Arc<dyn Downloader>,
     observer: &Arc<dyn ProgressTracker>,
 ) -> Result<()> {
-    // Each image by the address of its largest copy, with its smaller copies.
     let mut wanted: Vec<(String, Vec<String>)> = vec![];
     for blocks in pages.iter() {
         visit_inlines(blocks, &mut |inline| {
@@ -46,8 +45,6 @@ pub(super) fn download_images(
                 ..
             } = inline
             {
-                // Only an image on the web can be downloaded. An image inlined in the
-                // page (a data: URL) is left unchanged.
                 let on_the_web = url.starts_with("http://") || url.starts_with("https://");
                 let asked = only.is_none_or(|only| only.contains(url));
                 if on_the_web
@@ -77,14 +74,11 @@ pub(super) fn download_images(
             if stop.load(Ordering::Relaxed) {
                 return;
             }
-            // If the tracker cancels the read, no further image is downloaded.
             if observer.is_cancelled() {
                 stop.store(true, Ordering::Relaxed);
                 let _ = sender.send(Downloaded::Stop(Error::cancelled()));
                 return;
             }
-            // Try the largest copy first. A smaller copy is tried only when a
-            // larger one cannot be downloaded.
             let mut failure = None;
             for copy in std::iter::once(&url).chain(&smaller) {
                 match download_image(downloader.as_ref(), copy) {
@@ -100,8 +94,6 @@ pub(super) fn download_images(
                     Err(error) => failure = Some(error),
                 }
             }
-            // No copy downloaded: the image keeps its web address. If the observer
-            // stops the fetch, the remaining images are not downloaded either.
             if let Some(error) = failure {
                 if error.is_transient() {
                     let _ = sender.send(Downloaded::Missing(Missing {
@@ -110,7 +102,6 @@ pub(super) fn download_images(
                         reason: error.cause.clone(),
                     }));
                 }
-                // Until the image is downloaded, its address is the only hint of its type.
                 let expected_type = mime_type_for_asset_file_name(url.as_str()).unwrap_or(MimeType::JPEG);
                 if observer
                     .did_fail(
@@ -128,7 +119,6 @@ pub(super) fn download_images(
             }
         });
     }
-    // The receiver ends once every download has dropped its sender.
     drop(sender);
     let mut fetched: HashMap<String, Asset> = HashMap::new();
     for downloaded in receiver {
@@ -140,7 +130,6 @@ pub(super) fn download_images(
             Downloaded::Stop(error) => return Err(error),
         }
     }
-    // In the order the content shows them, so the same page produces the same book.
     for (url, ..) in wanted {
         if let Some(asset) = fetched.remove(&url) {
             downloaded.insert(url, asset.path.clone());
@@ -175,8 +164,6 @@ enum Downloaded {
 /// Downloads one copy of an image, as the site served it.
 fn download_image(downloader: &dyn Downloader, url: &str) -> Result<(Vec<u8>, MimeType)> {
     let data = downloader.download_url_content(url)?;
-    // The bytes a server sends do not always match the address: a CDN may
-    // answer a `.png` address with a JPEG. The bytes determine the type.
     let mime_type = image_type_of(&data).ok_or_else(|| {
         rknit_api::contract::Error::new(format!(
             "{} is not a supported image format (PNG, JPEG, GIF, SVG, or WebP)",
@@ -197,8 +184,6 @@ fn image_type_of(data: &[u8]) -> Option<MimeType> {
     } else if data.len() > 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
         Some(MimeType::WEBP)
     } else {
-        // An SVG starts with its root element, or with what XML allows before
-        // it. A page that contains an SVG somewhere inside it is not an image.
         let opening = String::from_utf8_lossy(&data[..data.len().min(2048)]);
         let opening = opening.trim_start_matches('\u{feff}').trim_start();
         let before_its_element = ["<?xml", "<!--", "<!DOCTYPE svg"]
@@ -254,14 +239,12 @@ mod tests {
 
         fn download_url_content(&self, _url: &str) -> Result<Vec<u8>> {
             self.count.fetch_add(1, AtomicOrdering::SeqCst);
-            // A JPEG, regardless of the extension in the requested address.
             Ok(vec![0xFF, 0xD8, 0xFF, 0xE0])
         }
     }
 
     #[test]
     fn an_image_is_kept_as_the_site_gave_it_its_bytes_saying_its_type() {
-        // An image as the tutorials test site serves it, in WebP.
         let webp = include_bytes!(concat!(
             env!("READKNIT_FIXTURES"),
             "/tutorials/",
@@ -270,7 +253,6 @@ mod tests {
         assert_eq!(image_type_of(webp), Some(MimeType::WEBP));
         assert_eq!(image_type_of(&[0xFF, 0xD8, 0xFF, 0xE0]), Some(MimeType::JPEG));
 
-        // Data that is not an image is rejected.
         assert_eq!(image_type_of(b"<html><body>Not found</body></html>"), None);
         assert_eq!(
             image_type_of(b"<!DOCTYPE html><html><body><svg viewBox=\"0 0 1 1\"/>Not found</body></html>"),
@@ -315,7 +297,6 @@ mod tests {
         .unwrap();
         assert_eq!(count.load(AtomicOrdering::SeqCst), 1);
         assert_eq!(assets.len(), 1);
-        // Named after its address and typed by its bytes, not by the `.png`.
         assert_eq!(assets[0].mime_type, MimeType::JPEG);
         assert_eq!(
             assets[0].path,
@@ -332,7 +313,6 @@ mod tests {
         });
         assert_eq!(sources, [shown.clone(), shown]);
 
-        // A later page that shows it again uses the same asset.
         let mut later = vec![Block::paragraph(vec![image()])];
         download_images(
             &mut [later.as_mut_slice()],
@@ -394,8 +374,6 @@ mod tests {
         };
         let mut blocks = vec![Block::paragraph(vec![image("whole"), image("scaled"), image("gone")])];
         let copies = Arc::new(SomeCopies {
-            // The largest copy of the first image, a smaller copy of the
-            // second, and no copy of the third.
             held: vec![
                 "http://example.com/whole.png",
                 "http://example.com/scaled-650.png",
@@ -419,7 +397,6 @@ mod tests {
             &observer,
         )
         .unwrap();
-        // A missing file is not a transient failure: there is nothing to retry.
         assert!(missing.is_empty());
 
         let stored = |copy: &str| ImageSource::Asset {
@@ -435,7 +412,6 @@ mod tests {
         assert_eq!(sources[1], stored("http://example.com/scaled-650.png"));
         assert!(matches!(&sources[2], ImageSource::Remote { url, .. } if url == "http://example.com/gone.png"));
         assert_eq!(assets.len(), 2);
-        // Only the image with no downloadable copy is a failure.
         assert_eq!(*copies.failures.lock().unwrap(), ["http://example.com/gone.png"]);
     }
 }

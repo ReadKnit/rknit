@@ -68,7 +68,6 @@ package="${work}/rknit-wasm"
 mkdir -p "${package}"
 cp "${generated}"/* "${root}/LICENSE" "${package}/"
 cp "${root}/bindings/wasm/README.md" "${package}/README.md"
-# Generate third-party license notices for rknit-wasm's wasm32 dependencies directly into the package.
 "${root}/bindings/third_party.sh" bindings/wasm wasm32-unknown-unknown "${package}/THIRD-PARTY-LICENSES.md"
 cat > "${package}/package.json" <<EOF
 {

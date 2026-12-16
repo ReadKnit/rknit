@@ -298,7 +298,6 @@ fn caught(thrown: JsValue) -> Error {
     };
     let retry_after = number("retryAfter").map(Duration::from_secs_f64);
     match number("status") {
-        // The status determines the code when the loader provides none
         Some(status) => {
             let answered = Error::of_http_status(reason, status as u16, retry_after);
             Error {
@@ -418,7 +417,6 @@ impl ProgressTracker for Progress {
     }
 
     fn read_so_far(&self, so_far: &dyn Fn() -> Document) {
-        // An observer without these two methods receives no document
         if self.observer.wants_read_so_far().unwrap_or(false) {
             if let Ok(document) = document_of(&so_far()) {
                 let _ = self.observer.take_read_so_far(document);
@@ -518,8 +516,6 @@ impl RendererPlugin for JsPlugin {
         capabilities: &dyn CapabilitiesProvider,
         output: &mut dyn RendererPluginOutput,
     ) -> Result<Rendering> {
-        // Pre-resolve each approved dependency into its bytes (or error) before
-        // invoking the JS renderer.
         let assets: HashMap<String, Result<Vec<u8>>> = self
             .metadata
             .approved_deps
@@ -537,7 +533,6 @@ impl RendererPlugin for JsPlugin {
                 Some(Err(error)) => return Err(thrown(error.clone())),
                 None => return Err(thrown(Error::new(format!("The plugin depends on no {:?}", id)))),
             };
-            // `download` is the `slice` method of the bytes, which returns a new copy each time
             let slice: Function = Reflect::get(&bytes, &"slice".into())?.dyn_into()?;
             let asset = Object::new();
             Reflect::set(&asset, &"download".into(), &slice.bind0(&bytes))?;

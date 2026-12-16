@@ -51,13 +51,11 @@ if ! cargo fmt --all -- --check > /dev/null; then
 fi
 scripts/build_wasm.sh
 
-# Check only the files used to build this release.
 if [ -n "$(git status --porcelain -- .)" ]; then
   echo "Working tree has uncommitted changes: commit them and wait for ${repository} to sync before releasing" >&2
   git status --short -- . >&2
   exit 1
 fi
-# Compare the release files with the published tree, excluding the local marker.
 here=$(git ls-tree --full-tree "$(git rev-parse "HEAD:$(git rev-parse --show-prefix)")" | awk -F '\t' '$2 != ".member"' | git mktree)
 published=$(gh api "repos/${repository}/commits/HEAD" --jq '.sha + " " + .commit.tree.sha')
 commit=${published% *}
@@ -68,7 +66,6 @@ fi
 
 if [ "${replace}" -eq 1 ]; then
   gh release delete "${tag}" --repo "${repository}" --cleanup-tag --yes 2> /dev/null || true
-  # Also remove an orphaned tag with no release so the tag moves to the new commit.
   gh api --silent -X DELETE "repos/${repository}/git/refs/tags/${tag}" 2> /dev/null || true
 fi
 gh release create "${tag}" "dist/rknit-wasm-${version}.tgz" --repo "${repository}" \
@@ -76,8 +73,6 @@ gh release create "${tag}" "dist/rknit-wasm-${version}.tgz" --repo "${repository
   --notes "ReadKnit ${version}. \`rknit-wasm-${version}.tgz\` is the WebAssembly engine npm package for the Chrome extension."
 echo "Released ${tag} on ${repository} at ${commit}"
 
-# Publish crates from a clean checkout of the release tag so each crate records
-# its exact commit. Versions already on crates.io are left unchanged.
 if curl --silent --fail --output /dev/null -A "rknit-release" "https://crates.io/api/v1/crates/rknit/${version}"; then
   echo "Crates version ${version} is already published on crates.io"
 else

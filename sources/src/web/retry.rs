@@ -152,7 +152,6 @@ impl Retrying {
                 Err(error) if error.is_transient() => error,
                 result => break result,
             };
-            // Even the last attempt can set a deadline for other chapters.
             let retry = attempt < self.retries.attempts;
             if let Some(asked) = error.retry_after.filter(|_| heeds) {
                 if asked > self.retries.longest_wait {
@@ -318,7 +317,6 @@ mod tests {
         let began = std::time::Instant::now();
         assert_eq!(downloader.download_url_content_as_string(PAGE).unwrap(), "page");
         assert!(began.elapsed() >= Duration::from_millis(10));
-        // The downloader is notified, so it can delay queued downloads that have not started yet.
         assert_eq!(
             *flaky.held.lock().unwrap(),
             vec![("https://site.com".to_string(), Some(Duration::from_millis(10)))]
@@ -369,7 +367,6 @@ mod tests {
         let forbidden = Error::of_http_status("forbidden".to_string(), 403, None);
         let (flaky, downloader) = retrying_of(u32::MAX, forbidden.clone(), Courtesy::default());
         for page in 0..5 {
-            // Checking what a URL is, which is not a download, does not end a run of refusals.
             assert!(downloader.is_html_url(PAGE).unwrap());
             assert!(
                 downloader
@@ -396,14 +393,12 @@ mod tests {
         );
         assert_eq!(flaky.asked.load(Ordering::SeqCst), 6);
 
-        // A successful download between two refusals: they are not consecutive.
         let (flaky, downloader) = retrying_of(4, forbidden.clone(), Courtesy::default());
         for _ in 0..9 {
             let _ = downloader.download_url_content_as_string(PAGE);
         }
         assert_eq!(flaky.asked.load(Ordering::SeqCst), 9);
 
-        // A debug build may keep requesting.
         let (flaky, downloader) = retrying_of(
             u32::MAX,
             forbidden,

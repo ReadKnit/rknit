@@ -192,7 +192,6 @@ fn prefix_blocks(blocks: &[Block], order: u16) -> Vec<Block> {
             }
             match &mut block.kind {
                 BlockKind::Heading { level, .. } => {
-                    // Book title is h1 and chapter title is h2, so inner headings are shifted into h3..h6
                     *level = (*level).saturating_add(1).clamp(3, 6);
                 }
                 BlockKind::List { items, .. } => {

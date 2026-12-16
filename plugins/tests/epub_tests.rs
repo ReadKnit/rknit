@@ -54,7 +54,6 @@ fn assert_file_content(file_name: &str) {
 
 #[test]
 fn a_webp_picture_is_redrawn_as_a_jpeg_or_with_transparency_as_a_png_and_shown_there() {
-    // An image as the tutorials site serves it, and one with transparency
     let pie = include_bytes!(concat!(
         env!("READKNIT_FIXTURES"),
         "/tutorials/https_media_tutorials_example_uploads_2024_03_pie_chart_webp"

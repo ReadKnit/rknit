@@ -20,7 +20,6 @@ class Book(BaseHTTPRequestHandler):
         pass
 
     def do_HEAD(self):
-        # A chapter that permits GET but rejects an extra HEAD preflight.
         self.send_error(405)
 
     def do_GET(self):
@@ -51,8 +50,6 @@ class Book(BaseHTTPRequestHandler):
                 f'<li><a href="{i}">Chapter {i}</a></li>' for i in range(1, 4)
             ) + "</ol></nav>"
         elif self.path in ("/book/1", "/book/2", "/book/3"):
-            # Hold the first chapter until a second one starts. This checks
-            # overlap without relying on a particular browser startup time.
             if Book.pair is not None:
                 with Book.lock:
                     Book.active += 1
@@ -96,8 +93,6 @@ def compare(binary, directory, origin):
         print(text)
         assert f"Chapter {section}" in text and "appeared in full" in text
         assert "Loading the chapter" not in text
-    # Rebuild the book from the scripted contents page, then recover a
-    # chapter that was unavailable during a separate partial fetch.
     assert run("refetch", "--render", "--strict", book) == book
     assert "appeared in full" in run("read", book, "3")
     Book.unavailable = "/book/2"

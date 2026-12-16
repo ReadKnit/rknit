@@ -79,14 +79,11 @@ fn files_of(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 #[test]
 fn a_stored_document_is_the_read_document_and_renders_the_same() {
     for (site, urls) in [(TUTORIALS, tutorials_urls()), (HANDBOOK, handbook_urls())] {
-        // The document as the source reads it
         let root = TempDir::new().unwrap();
         let observer: Arc<dyn ProgressTracker> = Arc::new(SavedPagesAlone);
         let mut fetched = web(site, urls.clone(), true).read(&observer).unwrap();
         fetched.details = details();
 
-        // The same pages read directly into a library, then read back through a second connection
-        // to the file
         let library_file = root.path().join("library/books.sqlite");
         let library_path = library_file.to_str().unwrap();
         let id = Library::open(library_path)
@@ -109,8 +106,6 @@ fn a_stored_document_is_the_read_document_and_renders_the_same() {
         assert_eq!(summaries[0].id, id);
         assert_eq!(summaries[0].section_count as usize, sections_in_order(&fetched).len());
 
-        // Markdown exported from the library is identical, file for file, to the Markdown of the
-        // read document
         let out = TempDir::new().unwrap();
         let from_fetch = out.path().join("from-fetch");
         let from_library = out.path().join("from-library");
@@ -124,7 +119,6 @@ fn a_stored_document_is_the_read_document_and_renders_the_same() {
         assert_eq!(files_of(&from_library), files_of(&from_fetch));
         assert_eq!(exported.paths, [from_library.to_str().unwrap()]);
 
-        // Exported twice, the EPUB is valid both times and contains the same files
         let mut packages = vec![];
         for name in ["first.epub", "second.epub"] {
             let epub_file = out.path().join(name);
@@ -152,8 +146,6 @@ fn a_stored_document_is_the_read_document_and_renders_the_same() {
         }
         assert_eq!(packages[0], packages[1]);
 
-        // Laid out for preview, every chapter is a file that links the stylesheets and the images
-        // it shows, and all of them are in the folder
         let preview = out.path().join("preview");
         let package = EpubPackage {
             css: "p { margin: 0; }".to_string(),
@@ -206,8 +198,6 @@ fn a_page_whose_images_are_webp_keeps_them_and_its_epub_holds_them_redrawn() {
         )
         .unwrap();
 
-    // The image is stored in the library as the site served it, as WebP, and the chapter refers to
-    // it there
     let stored = library.document(id).unwrap();
     assert_eq!(stored.assets.len(), 1);
     let diagram = &stored.assets[0];
@@ -226,12 +216,10 @@ fn a_page_whose_images_are_webp_keeps_them_and_its_epub_holds_them_redrawn() {
         .iter()
         .any(|source| matches!(source, ImageSource::Remote { url, .. } if url == WEBP_PICTURE)));
 
-    // The EPUB contains the image, at the size the site drew it
     let epub_path = root.path().join("book.epub");
     save(&epub(""), &library.document(id).unwrap(), &epub_path);
     assert_valid_epub(&epub_path);
     let mut epub = zip::ZipArchive::new(std::fs::File::open(&epub_path).unwrap()).unwrap();
-    // as a JPEG, which older readers display
     let mut jpeg = vec![];
     let redrawn = diagram.path.replace(".webp", ".jpg");
     std::io::Read::read_to_end(&mut epub.by_name(redrawn.as_str()).unwrap(), &mut jpeg).unwrap();

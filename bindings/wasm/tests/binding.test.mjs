@@ -98,7 +98,6 @@ test('fetching through a page loader stores the document and reports every downl
 test('refetch re-downloads pages from the stored origin and reports page count to the observer', () => {
   const library = Library.inMemory();
   const links = CHAPTERS.slice(0, 2).map((chapter) => ({ url: HANDBOOK + chapter }));
-  // Created with one page from explicit links; the origin now lists two links.
   const origin = JSON.stringify({
     address: links[0].url, excluded: [], follow_internal_links: false, links, toc: 'links', toc_label: 'Links',
   });
@@ -113,7 +112,6 @@ test('refetch re-downloads pages from the stored origin and reports page count t
   assert.equal(summary.title, 'Two Chapters');
   assert.deepEqual(told, [2]);
 
-  // A document without a recorded origin cannot be re-fetched.
   const unknown = library.fetch({ urls: links.slice(0, 1), details: { title: 'One' }, source: 'null' }, savedHandbook(), observer());
   assert.throws(() => library.refetch(unknown, savedHandbook(), observer()), /does not say where its pages came from/);
 });
@@ -201,15 +199,12 @@ test('documents record sites that declared AI reservations during fetch', () => 
   const reserved = [{ site: 'handbook.example', file: 'robots.txt' }];
   assert.deepEqual(library.documents()[0].reserved, reserved);
   assert.deepEqual(library.document(id).reserved, reserved);
-  // Sites with no declarations record no reservations.
   const open = Library.inMemory();
   fetchHandbook(open, savedHandbook());
   assert.deepEqual(open.documents()[0].reserved, []);
 });
 
 test('standalone reads can be stored as new documents, replacements, or missing-item retries', () => {
-  // Mirrors browser architecture: fetching runs in one worker and storage in another,
-  // passing the document object across unchanged.
   const library = Library.inMemory();
   const image = `${HANDBOOK}img/tally04-01.svg`;
   const gone = `${HANDBOOK}gone.html`;
@@ -223,14 +218,12 @@ test('standalone reads can be stored as new documents, replacements, or missing-
   const id = library.store(document, request);
   const [summary] = library.documents();
   assert.equal(summary.title, 'Read Apart');
-  // The missing page gets an empty placeholder section and is listed in `missing` with its reason.
   assert.equal(summary.section_count, 3);
   assert.deepEqual(summary.missing.map((item) => [item.address, item.kind]).sort(), [[gone, 'page'], [image, 'image']]);
   assert.deepEqual(library.document(id).missing.map((item) => item.address).sort(), [gone, image].sort());
 
   failing.clear();
   const filled = readMissingOf(library.document(id), savedHandbook(failing), observer());
-  // Retried images arrive as `Uint8Array` asset bytes, matching initial fetches.
   const bytes = (read) => read.assets.length > 0 && read.assets.every((asset) => asset.data instanceof Uint8Array);
   assert.ok(bytes(filled));
   assert.deepEqual(library.storeMissingRead(id, filled).map((item) => item.address), [gone]);
@@ -240,7 +233,6 @@ test('standalone reads can be stored as new documents, replacements, or missing-
   assert.equal(library.store(again, { replacing: id, source: summary.source }), id);
   assert.deepEqual(library.documents().map((book) => [book.id, book.section_count, book.missing.length]), [[id, 2, 0]]);
 
-  // A read that fetched no readable pages cannot be stored.
   const nothing = readPages({ urls: [{ url: gone }] }, savedHandbook(), observer());
   assert.throws(() => library.store(nothing, { details: { title: 'Nothing' } }), /None of the pages could be read/);
 });
@@ -255,7 +247,6 @@ test('incremental readSoFar snapshots can be stored and later replaced by the co
     wantsReadSoFar: () => true,
     readSoFar: (soFar) => taken.push(soFar),
   });
-  // Emits a snapshot as each page completes; unread pages are empty placeholders listed in `missing`.
   assert.deepEqual(taken.map((soFar) => soFar.missing.map((item) => item.address)), [
     [urls[1].url, urls[2].url], [urls[2].url], [],
   ]);
@@ -279,7 +270,6 @@ test('an observer error aborts the fetch, rethrows the original error, and leave
   const failing = new Set([HANDBOOK + CHAPTERS[0]]);
   assert.throws(() => fetchHandbook(library, savedHandbook(failing), throwing('didFail')), (thrown) => thrown === threw);
   assert.throws(() => readPages({ urls: [{ url: HANDBOOK + CHAPTERS[0] }] }, savedHandbook(), throwing('didDownload')), (thrown) => thrown === threw);
-  // None of the aborted fetches store partial documents, and subsequent fetches succeed.
   assert.deepEqual(library.documents(), []);
   assert.equal(library.documents().length + 1, fetchHandbook(library, savedHandbook()).id);
 });
@@ -384,12 +374,10 @@ test('plugins receive approved assets and single-file or zipped outputs keep the
   assert.equal(exported.filename, 'words.txt');
   assert.equal(new TextDecoder().decode(exported.bytes), 'one two');
 
-  // Missing or unapproved dependencies fail the export with a clear error.
   assert.throws(() => library.exportPlugin(id, wordsPlugin(), {}), { message: '"words" wasn\'t downloaded' });
   const greedy = wordsPlugin((document, capabilities) => capabilities.downloader('more'));
   assert.throws(() => library.exportPlugin(id, greedy, { words: new Uint8Array() }), { message: 'The plugin depends on no "more"' });
 
-  // Files archived via `output.zip` count as a single exported file.
   const zipping = wordsPlugin((document, capabilities, output) => {
     output.zip('words.zip', [['a.txt', 'one'], ['b/c.txt', capabilities.downloader('words').download()]]);
   });
@@ -397,7 +385,6 @@ test('plugins receive approved assets and single-file or zipped outputs keep the
   assert.equal(zipped.filename, 'words.zip');
   assert.deepEqual(unzipped(zipped.bytes), { 'a.txt': 'one', 'b/c.txt': 'two' });
 
-  // Export fails with whatever error the plugin throws; async renderers are rejected.
   assert.throws(() => library.exportPlugin(id, wordsPlugin(() => { throw new Error('no words'); }), {}), { message: 'no words' });
   assert.throws(() => library.exportPlugin(id, wordsPlugin(async () => {}), {}), {
     message: 'The plugin renders asynchronously, which the engine does not support',
@@ -432,8 +419,6 @@ test('multi-file plugins, combined plugin zips, and held documents are exported 
   assert.equal(exported.filename, 'The Tally Handbook.notes.zip');
   assert.deepEqual(unzipped(exported.bytes), { 'The Tally Handbook/index.md': 'index', 'The Tally Handbook/pages/one.md': 'one' });
 
-  // Combined export: multi-file plugins go into a subfolder named by plugin ID;
-  // single-file plugins keep their emitted filename under the group folder.
   const together = (every) => library.exportPlugins(id, [
     { plugin: notes, assets: {}, folder: 'pkb' },
     { plugin: writing('one', [['The Tally Handbook.txt', 'all of it']]), assets: {}, folder: 'reading' },
@@ -448,7 +433,6 @@ test('multi-file plugins, combined plugin zips, and held documents are exported 
   });
   assert.equal(together(true).filename, 'The Tally Handbook-all-formats.zip');
 
-  // Standalone documents held outside the library export identically to stored ones.
   const held = library.document(id);
   assert.deepEqual(exportPluginOf(held, notes, {}), exported);
   assert.deepEqual(exportPluginsOf(held, [{ plugin: notes, assets: {}, folder: 'pkb' }], false), library.exportPlugins(id, [{ plugin: notes, assets: {}, folder: 'pkb' }], false));
