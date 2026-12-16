@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS documents (
     missing     TEXT NOT NULL DEFAULT '[]',
     reserved    TEXT NOT NULL DEFAULT '[]'
 );
+CREATE TABLE IF NOT EXISTS mcp_scope (
+    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+    filter TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_books (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS sections (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     document_id   INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -386,6 +393,65 @@ impl Library {
             .execute_batch(&format!("{}{}", SCHEMA, search::SCHEMA))
             .stored()?;
         Ok(Library { connection })
+    }
+
+    /// A missing scope preserves unrestricted access for standalone CLI libraries.
+    /// An empty selection is distinct: no books are accessible.
+    pub fn mcp_scope(&self) -> Result<Option<(String, Vec<i64>)>> {
+        use rusqlite::OptionalExtension;
+        let filter = self
+            .connection
+            .query_row("SELECT filter FROM mcp_scope", [], |row| row.get(0))
+            .optional()
+            .stored()?;
+        let Some(filter) = filter else { return Ok(None) };
+        let mut statement = self
+            .connection
+            .prepare("SELECT document_id FROM mcp_books ORDER BY document_id")
+            .stored()?;
+        let ids = statement
+            .query_map([], |row| row.get(0))
+            .stored()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .stored()?;
+        Ok(Some((filter, ids)))
+    }
+
+    /// Replace the entire allowance atomically. Only the native host can set it.
+    pub fn set_mcp_scope(&mut self, scope: Option<(&str, &[i64])>) -> Result<()> {
+        let tx = self.connection.transaction().stored()?;
+        tx.execute_batch("DELETE FROM mcp_books; DELETE FROM mcp_scope;")
+            .stored()?;
+        if let Some((filter, ids)) = scope {
+            tx.execute("INSERT INTO mcp_scope VALUES (1, ?1)", [filter]).stored()?;
+            for id in ids {
+                tx.execute("INSERT INTO mcp_books VALUES (?1)", [id]).stored()?;
+            }
+        }
+        tx.commit().stored()
+    }
+
+    /// Open a new connection per MCP request. Shadow all content tables on
+    /// restricted connections so even direct section reads and ranked search
+    /// apply the allowance in SQL, before LIMIT. Browser/CLI connections are unaffected.
+    pub fn open_mcp(path: &str, writing: bool) -> Result<Library> {
+        let library = Self::open(path)?;
+        let restricted: bool = library
+            .connection
+            .query_row("SELECT EXISTS(SELECT 1 FROM mcp_scope)", [], |row| row.get(0))
+            .stored()?;
+        if restricted {
+            if writing {
+                return Err(Error::new("Filtered MCP access is read-only"));
+            }
+            library.connection.execute_batch(
+                "CREATE TEMP VIEW documents AS SELECT * FROM main.documents WHERE id IN (SELECT document_id FROM main.mcp_books);
+                 CREATE TEMP VIEW sections AS SELECT * FROM main.sections WHERE document_id IN (SELECT document_id FROM main.mcp_books);
+                 CREATE TEMP VIEW assets AS SELECT * FROM main.assets WHERE document_id IN (SELECT document_id FROM main.mcp_books);
+                 PRAGMA query_only = ON;"
+            ).stored()?;
+        }
+        Ok(library)
     }
 
     /// Fetches `source` and stores the resulting document according to `into`,

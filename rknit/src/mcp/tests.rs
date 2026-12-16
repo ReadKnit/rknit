@@ -528,3 +528,41 @@ fn zip_entries(path: &str) -> std::collections::HashSet<String> {
     let archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
     archive.file_names().map(String::from).collect()
 }
+
+#[test]
+fn mcp_scope_restricts_search_and_direct_reads_without_hiding_browser_books() {
+    let shelf = Shelf::new();
+    let path = shelf.library();
+    let hidden = two_chapters(&shelf).document.id;
+    let allowed = two_chapters(&shelf).document.id;
+    let mut host = rknit_core::Library::open(&path).unwrap();
+    host.set_mcp_scope(Some(("topic: notes", &[allowed]))).unwrap();
+    assert_eq!(tools::list_documents(&path).unwrap().len(), 1);
+    assert_eq!(host.documents().unwrap().len(), 2);
+    let hits = tools::search(
+        &path,
+        Search {
+            query: "borrow".into(),
+            limit: Some(1),
+        },
+    )
+    .unwrap();
+    assert_eq!(hits[0].document_id, allowed);
+    assert!(tools::get_document(&path, hidden).is_err());
+    assert!(tools::read_section(&path, SectionOfBook { id: hidden, section: 1 }).is_err());
+    assert!(tools::read_section(
+        &path,
+        SectionOfBook {
+            id: allowed,
+            section: 1
+        }
+    )
+    .is_ok());
+    assert!(tools::delete_document(&path, allowed).is_err());
+    assert!(host.set_mcp_scope(Some(("invalid", &[9999]))).is_err());
+    assert_eq!(tools::list_documents(&path).unwrap()[0].id, allowed);
+    host.set_mcp_scope(Some(("", &[]))).unwrap();
+    assert!(tools::list_documents(&path).unwrap().is_empty());
+    host.set_mcp_scope(None).unwrap();
+    assert_eq!(tools::list_documents(&path).unwrap().len(), 2);
+}

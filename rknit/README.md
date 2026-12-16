@@ -63,6 +63,12 @@ Command output is printed to `stdout` (pass `--json` for structured JSON), and f
 
 **Tools:** `discover_toc`, `fetch`, `list_documents`, `get_document`, `read_section`, `search`, `update_details`, `delete_document`, `list_tokenizers`, `export`, `retry_missing`, and `refetch`.
 
+### Access from a shared library
+
+The Chrome extension can set an access list in the library file. Each MCP request checks the current list, including requests by document ID and exports. A filtered selection is read-only. An empty selection pauses access to books. The selection contains document IDs and includes subsequent edits to those books. New books require a new selection. Libraries without a scope retain full access.
+
+Use the same updated binary for the browser host and all MCP servers. Restart older servers before sharing, as they do not enforce this setting. It applies to all MCP clients of this file. Direct CLI and file access remain unrestricted.
+
 Example MCP client configuration:
 
 ```json

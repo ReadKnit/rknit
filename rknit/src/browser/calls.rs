@@ -17,6 +17,12 @@ enum Call {
     /// Returns the path of the library file served by this host, so other
     /// clients (such as an MCP assistant) can open the same library.
     Library,
+    McpScope,
+    SetMcpScope {
+        filter: String,
+        ids: Vec<i64>,
+    },
+    AllowAllMcp,
     Documents,
     Outline {
         id: i64,
@@ -83,6 +89,9 @@ pub fn answer(path: &str, question: Payload) -> Result<Payload> {
     let mut images = vec![];
     let result = match call {
         Call::Library => head(path)?,
+        Call::McpScope => head(library.mcp_scope()?)?,
+        Call::SetMcpScope { filter, ids } => head(library.set_mcp_scope(Some((&filter, &ids)))?)?,
+        Call::AllowAllMcp => head(library.set_mcp_scope(None)?)?,
         Call::Documents => head(library.documents()?)?,
         Call::Outline { id } => head(library.outline(id)?)?,
         Call::Search { query, limit } => head(library.search(&query, limit)?)?,

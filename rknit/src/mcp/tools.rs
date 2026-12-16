@@ -291,19 +291,19 @@ pub fn fetch(library: &str, downloader: Arc<dyn Downloader>, request: Fetch, rep
     let details = request.details.unwrap_or_default().over(Details::default());
     let source = origin.source(downloader)?;
     let (following, progress) = following(report);
-    let mut library = Library::open(library)?;
+    let mut library = Library::open_mcp(library, true)?;
     let id = library.fetch(&source, FetchInto::NewDocument(&details), &origin.json(), &progress)?;
     fetched(&library, id, &following)
 }
 
 /// Returns every book in the library, newest first.
 pub fn list_documents(library: &str) -> Result<Vec<DocumentSummary>> {
-    Library::open(library)?.documents()
+    Library::open_mcp(library, false)?.documents()
 }
 
 /// Returns book `id` with its outline.
 pub fn get_document(library: &str, id: i64) -> Result<Outlined> {
-    let library = Library::open(library)?;
+    let library = Library::open_mcp(library, false)?;
     Ok(Outlined {
         document: library.summary(id)?,
         sections: library.outline(id)?.sections,
@@ -314,7 +314,7 @@ pub fn get_document(library: &str, id: i64) -> Result<Outlined> {
 /// keep the URLs they had in the page, while downloaded images use their
 /// stored asset paths.
 pub fn read_section(library: &str, request: SectionOfBook) -> Result<String> {
-    let section = Library::open(library)?.section(request.id, request.section)?;
+    let section = Library::open_mcp(library, false)?.section(request.id, request.section)?;
     let content = Markdown {
         href: &|href| href.to_string(),
         linked_anchors: &HashSet::new(),
@@ -326,13 +326,13 @@ pub fn read_section(library: &str, request: SectionOfBook) -> Result<String> {
 /// Searches all books for sections matching every word in `request.query`,
 /// ranked by relevance.
 pub fn search(library: &str, request: Search) -> Result<Vec<SearchHit>> {
-    Library::open(library)?.search(&request.query, request.limit.unwrap_or(20))
+    Library::open_mcp(library, false)?.search(&request.query, request.limit.unwrap_or(20))
 }
 
 /// Updates only the specified metadata fields on a book and returns the
 /// updated summary.
 pub fn update_details(library: &str, request: UpdateDetails) -> Result<DocumentSummary> {
-    let mut library = Library::open(library)?;
+    let mut library = Library::open_mcp(library, true)?;
     let details = request.details.over(library.summary(request.id)?.details);
     library.update_details(request.id, &details)?;
     library.summary(request.id)
@@ -340,7 +340,7 @@ pub fn update_details(library: &str, request: UpdateDetails) -> Result<DocumentS
 
 /// Deletes a book from the library and returns its previous summary.
 pub fn delete_document(library: &str, id: i64) -> Result<DocumentSummary> {
-    let mut library = Library::open(library)?;
+    let mut library = Library::open_mcp(library, true)?;
     let document = library.summary(id)?;
     library.delete_document(id)?;
     Ok(document)
@@ -394,7 +394,8 @@ fn load_mcp_tokenizer(
 /// Writes a book to `request.path` in `request.format`, using that format's
 /// plugin from the plugins built into the server.
 pub fn export(library_path: &str, downloader: &dyn Downloader, request: Export) -> Result<Rendering> {
-    let library = Library::open(library_path)?;
+    let library = Library::open_mcp(library_path, false)?;
+    let document = library.document(request.id)?;
     // The request's settings passed to the plugins: the EPUB's CSS and cover,
     // the chunk sizes, and the tokenizer, which is loaded only for chunks.
     let tokenizer: Box<dyn Tokenizer> = match request.format {
@@ -415,7 +416,7 @@ pub fn export(library_path: &str, downloader: &dyn Downloader, request: Export) 
     let plugin =
         plugin_named(&plugins, &format).ok_or_else(|| Error::new(format!("Unsupported export format: {}", format)))?;
 
-    let exported = rknit_core::export(&library.document(request.id)?, plugin, &())?;
+    let exported = rknit_core::export(&document, plugin, &())?;
     let mut output = Disk::at(&request.path);
     output.write("", &exported.bytes)?;
     Ok(Rendering::at(&output))
@@ -424,13 +425,13 @@ pub fn export(library_path: &str, downloader: &dyn Downloader, request: Export) 
 /// Retries missing pages and images for book `id` and returns any items still missing.
 pub fn retry_missing(library: &str, downloader: Arc<dyn Downloader>, id: i64, report: Report) -> Result<Vec<Missing>> {
     let (_, progress) = following(report);
-    Library::open(library)?.read_missing(id, &WebSource::new(vec![], downloader), &progress)
+    Library::open_mcp(library, true)?.read_missing(id, &WebSource::new(vec![], downloader), &progress)
 }
 
 /// Re-fetches book `id` from its stored origin and replaces its content in place,
 /// preserving its ID and metadata.
 pub fn refetch(library: &str, downloader: Arc<dyn Downloader>, id: i64, report: Report) -> Result<Fetched> {
-    let mut library = Library::open(library)?;
+    let mut library = Library::open_mcp(library, true)?;
     let kept = library.summary(id)?.source;
     let source = Origin::of(&kept)?.source(downloader)?;
     let (following, progress) = following(report);
