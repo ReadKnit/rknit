@@ -21,7 +21,9 @@ pub(crate) fn read_blocks(node: &NodeRef, base_url: &str, assets: &HashSet<Strin
     let mut blocks = Blocks::default();
     reader.anchor_into(node, &mut blocks.pending);
     reader.blocks_into(node, &mut blocks);
-    blocks.finish()
+    let mut blocks = blocks.finish();
+    unwrap_missing_local_links(&mut blocks, base_url);
+    blocks
 }
 
 fn is_skipped(name: &str) -> bool {
@@ -931,9 +933,37 @@ mod tests {
     }
 
     #[test]
+    fn broken_local_links_keep_their_formatted_labels() {
+        assert_eq!(
+            read(r##"<p>See <a href="#gone">the <code>old</code> API</a> or <em><a href="#">here</a></em>.</p>"##),
+            "<p>See the <code>old</code> API or <em>here</em>.</p>"
+        );
+    }
+
+    #[test]
+    fn local_links_are_checked_against_the_whole_chapter() {
+        let blocks = read_html(
+            r##"<p><a href="one#gone">Gone</a> <a href="#part%202">Next</a> <a href="two#gone">Other</a></p>
+                <h2 id="part 2">Part two</h2>"##,
+            "https://example.com/one",
+            &HashSet::new(),
+        );
+        let mut links = vec![];
+        visit_inlines(&blocks, &mut |inline| {
+            if let Inline::Link { href, .. } = inline {
+                links.push(href.clone());
+            }
+        });
+        assert_eq!(
+            links,
+            ["https://example.com/one#part%202", "https://example.com/two#gone"]
+        );
+    }
+
+    #[test]
     fn addresses_resolve_against_the_page_and_assets_are_found() {
         let doc = parse_html_document(
-            r##"<p><a href="two#part">two</a> <a href="#top">top</a> <img src="Images/a.png" alt="a"> <img src="b.png" alt="b"></p>"##,
+            r##"<p id="top"><a href="two#part">two</a> <a href="#top">top</a> <img src="Images/a.png" alt="a"> <img src="b.png" alt="b"></p>"##,
         );
         let assets: HashSet<String> = vec!["Images/a.png".to_string()].into_iter().collect();
         let blocks = read_blocks(

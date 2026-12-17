@@ -59,19 +59,24 @@ fn visit_inline_mut(inline: &mut Inline, visit: &mut impl FnMut(&mut Inline)) {
 }
 
 pub fn visit_inlines(blocks: &[Block], visit: &mut impl FnMut(&Inline)) {
+    visit_content(blocks, &mut |_| {}, visit);
+}
+
+pub(super) fn visit_content(blocks: &[Block], visit_block: &mut impl FnMut(&Block), visit: &mut impl FnMut(&Inline)) {
     fn inlines(content: &[Inline], visit: &mut impl FnMut(&Inline)) {
         content.iter().for_each(|inline| visit_inline(inline, visit))
     }
     for block in blocks {
+        visit_block(block);
         match &block.kind {
             BlockKind::Heading { content, .. } | BlockKind::Paragraph { content } => inlines(content, visit),
-            BlockKind::List { items, .. } => items.iter().for_each(|item| visit_inlines(item, visit)),
-            BlockKind::Quote { blocks } => visit_inlines(blocks, visit),
+            BlockKind::List { items, .. } => items.iter().for_each(|item| visit_content(item, visit_block, visit)),
+            BlockKind::Quote { blocks } => visit_content(blocks, visit_block, visit),
             BlockKind::Definitions { entries } => {
                 for entry in entries {
                     match entry {
                         Definition::Term { content } => inlines(content, visit),
-                        Definition::Description { blocks } => visit_inlines(blocks, visit),
+                        Definition::Description { blocks } => visit_content(blocks, visit_block, visit),
                     }
                 }
             }
@@ -85,27 +90,28 @@ pub fn visit_inlines(blocks: &[Block], visit: &mut impl FnMut(&Inline)) {
 }
 
 pub fn visit_inlines_mut(blocks: &mut [Block], visit: &mut impl FnMut(&mut Inline)) {
-    fn inlines(content: &mut [Inline], visit: &mut impl FnMut(&mut Inline)) {
+    visit_runs_mut(blocks, &mut |content| {
         content.iter_mut().for_each(|inline| visit_inline_mut(inline, visit))
-    }
+    });
+}
+
+pub(super) fn visit_runs_mut(blocks: &mut [Block], visit: &mut impl FnMut(&mut Vec<Inline>)) {
     for block in blocks {
         match &mut block.kind {
-            BlockKind::Heading { content, .. } | BlockKind::Paragraph { content } => inlines(content, visit),
-            BlockKind::List { items, .. } => items.iter_mut().for_each(|item| visit_inlines_mut(item, visit)),
-            BlockKind::Quote { blocks } => visit_inlines_mut(blocks, visit),
+            BlockKind::Heading { content, .. } | BlockKind::Paragraph { content } => visit(content),
+            BlockKind::List { items, .. } => items.iter_mut().for_each(|item| visit_runs_mut(item, visit)),
+            BlockKind::Quote { blocks } => visit_runs_mut(blocks, visit),
             BlockKind::Definitions { entries } => {
                 for entry in entries {
                     match entry {
-                        Definition::Term { content } => inlines(content, visit),
-                        Definition::Description { blocks } => visit_inlines_mut(blocks, visit),
+                        Definition::Term { content } => visit(content),
+                        Definition::Description { blocks } => visit_runs_mut(blocks, visit),
                     }
                 }
             }
             BlockKind::Table { caption, rows } => {
-                inlines(caption, visit);
-                rows.iter_mut()
-                    .flatten()
-                    .for_each(|cell| inlines(&mut cell.content, visit));
+                visit(caption);
+                rows.iter_mut().flatten().for_each(|cell| visit(&mut cell.content));
             }
             BlockKind::Code { .. } | BlockKind::Rule => {}
         }

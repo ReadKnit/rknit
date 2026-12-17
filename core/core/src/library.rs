@@ -1,6 +1,8 @@
 use super::search::{self, SearchHit};
 use crate::Stored;
-use rknit_api::contract::{has_no_page, sections_in_order, Error, ProgressTracker, Result, Source};
+use rknit_api::contract::{
+    has_no_page, sections_in_order, unwrap_missing_local_links, Error, ProgressTracker, Result, Source,
+};
 use rknit_api::ir::{
     Asset, Attribution, Date, Details, Document, MimeType, Missing, MissingKind, Reservation, Section,
 };
@@ -286,12 +288,15 @@ fn given_or_proposed(given: &Details, proposed: &Details) -> Details {
 }
 
 fn section_of(row: &Row, first: usize) -> Result<Section> {
-    Ok(Section {
+    let mut section = Section {
         title: row.get(first).stored()?,
         attribution: serde_json::from_str(&row.get::<_, String>(first + 1).stored()?).stored()?,
         blocks: serde_json::from_str(&row.get::<_, String>(first + 2).stored()?).stored()?,
         sections: vec![],
-    })
+    };
+    // Older imports may still contain links to anchors removed during extraction.
+    unwrap_missing_local_links(&mut section.blocks, &section.attribution.source);
+    Ok(section)
 }
 
 fn default_library_path(os: &str, home: Option<&str>, data_home: Option<&str>) -> Result<String> {
@@ -836,6 +841,24 @@ mod tests {
         assert_eq!(details.title, "As The Page Says");
         assert_eq!(details.author, "The User's Author");
         assert_eq!(details.lang_code, "nl");
+    }
+
+    #[test]
+    fn saved_chapters_lose_broken_local_links_when_read() {
+        let mut library = Library::open(":memory:").unwrap();
+        let mut book = two_chapters().0;
+        let first = &mut book.sections[0];
+        first.attribution.source = "https://example.com/one".into();
+        first.blocks = vec![Block::paragraph(vec![Inline::Link {
+            href: "https://example.com/one#gone".into(),
+            content: vec![Inline::text("Old heading")],
+        }])];
+        let id = library
+            .store(&book, FetchInto::NewDocument(&Details::default()), "null")
+            .unwrap();
+        let expected = vec![Block::paragraph(vec![Inline::text("Old heading")])];
+        assert_eq!(library.section(id, 1).unwrap().blocks, expected);
+        assert_eq!(library.document(id).unwrap().sections[0].blocks, expected);
     }
 
     #[test]

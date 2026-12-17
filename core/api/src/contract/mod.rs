@@ -11,7 +11,7 @@ pub use archive::ZipArchive;
 pub use base64::{decode_base64, encode_base64};
 pub use document::*;
 pub use error::*;
-pub use links::{page_key, Links, Target};
+pub use links::{page_key, unwrap_missing_local_links, Links, Target};
 pub use progress::*;
 pub use render::*;
 pub use source::Source;

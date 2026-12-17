@@ -315,6 +315,10 @@ mod tests {
                     },
                     blocks: vec![
                         Block::paragraph(vec![
+                            Inline::Link {
+                                href: "https://docs.example/details#removed".to_string(),
+                                content: vec![Inline::text("Old reference")],
+                            },
                             Inline::text("Jump to "),
                             Inline::Link {
                                 href: "https://docs.example/details#deep-dive".to_string(),
@@ -366,6 +370,7 @@ mod tests {
         assert!(html.starts_with("<!DOCTYPE html>\n<html lang=\"en\">"));
         assert!(html.contains("<nav class=\"book-toc\" id=\"contents\">"));
         assert!(html.contains("href=\"#section-2\">Details</a>"));
+        assert!(html.contains("href=\"#section-2\">Old reference</a>"));
         assert!(html.contains("href=\"#s2-deep-dive\">Deep Dive</a>"));
         assert!(html.contains("<h3 id=\"s2-deep-dive\">Deep Dive</h3>"));
         assert!(html.contains("src=\"data:image/png;base64,iVBORw0KGgo=\""));

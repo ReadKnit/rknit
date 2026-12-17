@@ -49,6 +49,27 @@ fn assert_file_content(file_name: &str) {
 }
 
 #[test]
+fn broken_anchors_in_epub_keep_the_label_and_only_link_to_other_chapters() {
+    let mut document = test_document();
+    let first = &mut document.sections[0];
+    first.sections.clear();
+    first.blocks = rknit_sources::web::html::read_html(
+        r##"<p><a href="#missing">Local</a> <a href="#here">Here</a> <a href="chapter-2#missing">Next</a></p>
+            <h2 id="here">Here</h2>"##,
+        &first.attribution.source,
+        &Default::default(),
+    );
+
+    let mut memory = Memory::default();
+    test_epub().package.lay_out(&document, &mut memory).unwrap();
+    let chapter = std::str::from_utf8(&memory.files["Texts/file-1.html"]).unwrap();
+    assert!(
+        chapter.contains(r##"<p>Local <a href="#here">Here</a> <a href="file-2.html">Next</a></p>"##),
+        "{chapter}"
+    );
+}
+
+#[test]
 fn a_webp_picture_is_redrawn_as_a_jpeg_or_with_transparency_as_a_png_and_shown_there() {
     let pie = include_bytes!(concat!(
         env!("READKNIT_FIXTURES"),
