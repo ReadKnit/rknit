@@ -59,6 +59,6 @@ else
 fi
 
 chrome="${READKNIT_CHROME_DIR:-${root}/../chrome-extension}"
-if [ -d "${chrome}" ] && [ -n "$(git -C "${chrome}" status --porcelain -- package.json package-lock.json)" ]; then
-  echo "Commit ${chrome}/package.json and ${chrome}/package-lock.json to record the released package"
+if [ -f "$chrome/engine.ref" ]; then
+  echo "To update Chrome, pin $commit in $chrome/engine.ref and run scripts/fetch_engine.sh there."
 fi

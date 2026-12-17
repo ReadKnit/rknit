@@ -4,18 +4,22 @@ WebAssembly bindings for the ReadKnit engine (`wasm-bindgen`), published as the 
 
 ## API
 
-- **`Library`:** `Library.open(name)` persists a SQLite library in the browser's Origin Private File System (OPFS); `Library.inMemory()` creates a temporary in-memory library. Exposes `documents`, `outline`, `search`, `fetch`, `refetch`, `readMissing`, `store`, `document`, `storeMissingRead`, `exportPlugin`, `exportPlugins`, `updateDetails`, and `deleteDocument`.
+- **`Library`:** `Library.open(name)` persists a SQLite library in the browser's Origin Private File System (OPFS); `Library.inMemory()` creates a temporary in-memory library. Exposes `documents`, `outline`, `section`, `asset`, `search`, `fetch`, `refetch`, `readMissing`, `store`, `document`, `storeMissingRead`, `exportPlugin`, `exportPlugins`, `updateDetails`, and `deleteDocument`.
 - **Stateless reads and exports:** `readPages`, `readPagesAgain`, `readMissingOf`, `exportPluginOf`, and `exportPluginsOf` run reads or exports without opening a local `Library`.
 - **Discovery and utilities:** `discoverToc`, `linksInHtml`, `pagesAgain`, `pagesUnasked`, `errorCodeForHttpStatus`, and `checkPluginMetadata`.
 - **Host interfaces:** Clients provide a `PageLoader` (`page`, `file`, optional `willDownload`, `hold`, `courtesy`, and HTTP error `status`/`retryAfter`) and `FetchObserver` (`willDownloadPages`, `willDownloadImages`, `didDownload`, `didFail`, optional `wantsReadSoFar`, `readSoFar`). Throwing from progress callbacks aborts the fetch; errors in `wantsReadSoFar`/`readSoFar` are ignored.
 
 `rknit-wasm` bundles no exporters; browser clients supply JavaScript export plugins implementing the contract in [plugins/README.md](https://github.com/ReadKnit/rknit/tree/main/plugins).
 
+For on-demand reading, use `library.outline(id)` for navigation and `library.section(id, displayOrder)` for a single section. Display order starts at 1 and includes nested sections. Each returned section has an empty `sections` array. For a bundled image, `library.asset(id, path)` returns the asset with `Uint8Array` data or `null` if the path is absent.
+
 Every call except `Library.open` blocks synchronously and should run inside a dedicated web worker in a cross-origin isolated context (`SharedArrayBuffer`).
 
 ## Build and Test
 
-Build with `scripts/build_wasm.sh` from the repository root (requires the `wasm32-unknown-unknown` target, matching `wasm-bindgen-cli`, `cargo-about` for release builds, and LLVM), then test in Node:
+Build with `scripts/build_wasm.sh` from the repository root. Install the `wasm32-unknown-unknown` target, LLVM, `cargo-about` 0.8.4, npm, and the `wasm-bindgen-cli` version matching `Cargo.lock`. Use `scripts/build_wasm.sh browser` to build the optimized browser files and notices in `bindings/wasm/generated/` without packing an npm archive or changing another checkout.
+
+Run the binding tests in Node.
 
 ```bash
 node --test bindings/wasm/tests/*.test.mjs

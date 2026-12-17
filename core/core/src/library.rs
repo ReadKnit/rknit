@@ -287,6 +287,16 @@ fn given_or_proposed(given: &Details, proposed: &Details) -> Details {
     }
 }
 
+fn asset_of(row: &Row) -> Result<Asset> {
+    let mime_type: String = row.get(1).stored()?;
+    Ok(Asset {
+        path: row.get(0).stored()?,
+        mime_type: MimeType::named(&mime_type)
+            .ok_or_else(|| Error::new(format!("Unknown asset MIME type in library: {}", mime_type)))?,
+        data: row.get(2).stored()?,
+    })
+}
+
 fn section_of(row: &Row, first: usize) -> Result<Section> {
     let mut section = Section {
         title: row.get(first).stored()?,
@@ -585,6 +595,16 @@ impl Library {
         }
     }
 
+    /// Read one bundled file by its path within a document.
+    pub fn asset(&self, id: i64, path: &str) -> Result<Option<Asset>> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT path, mime_type, data FROM assets WHERE document_id = ?1 AND path = ?2")
+            .stored()?;
+        let mut rows = statement.query(params![id, path]).stored()?;
+        rows.next().stored()?.map(asset_of).transpose()
+    }
+
     pub fn document(&self, id: i64) -> Result<Document> {
         let summary = self.summary(id)?;
         let sections = self.sections(
@@ -601,13 +621,7 @@ impl Library {
         let mut rows = statement.query([id]).stored()?;
         let mut assets = vec![];
         while let Some(row) = rows.next().stored()? {
-            let mime_type: String = row.get(1).stored()?;
-            assets.push(Asset {
-                path: row.get(0).stored()?,
-                mime_type: MimeType::named(&mime_type)
-                    .ok_or_else(|| Error::new(format!("Unknown asset MIME type in library: {}", mime_type)))?,
-                data: row.get(2).stored()?,
-            });
+            assets.push(asset_of(row)?);
         }
 
         Ok(Document {
@@ -859,6 +873,30 @@ mod tests {
         let expected = vec![Block::paragraph(vec![Inline::text("Old heading")])];
         assert_eq!(library.section(id, 1).unwrap().blocks, expected);
         assert_eq!(library.document(id).unwrap().sections[0].blocks, expected);
+    }
+
+    #[test]
+    fn reading_one_section_and_asset_does_not_decode_other_rows() {
+        let mut library = Library::open(":memory:").unwrap();
+        let mut book = two_chapters().0;
+        let wanted = image("images/one.png");
+        book.assets = vec![wanted.clone(), image("images/two.png")];
+        let id = library
+            .store(&book, FetchInto::NewDocument(&Details::default()), "null")
+            .unwrap();
+        library
+            .connection
+            .execute_batch(
+                "UPDATE sections SET blocks = 'invalid' WHERE display_order > 1;
+                 UPDATE assets SET mime_type = 'invalid' WHERE path = 'images/two.png';",
+            )
+            .unwrap();
+        assert_eq!(library.section(id, 1).unwrap().title, "One");
+        assert_eq!(library.asset(id, &wanted.path).unwrap().as_ref(), Some(&wanted));
+        assert_eq!(library.asset(id + 1, &wanted.path).unwrap(), None);
+        assert_eq!(library.asset(id, "missing").unwrap(), None);
+        assert!(library.asset(id, "images/two.png").is_err());
+        assert!(library.document(id).is_err());
     }
 
     #[test]

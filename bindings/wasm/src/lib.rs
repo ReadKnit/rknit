@@ -228,11 +228,11 @@ fn to_js<T: Serialize + ?Sized>(value: &T) -> std::result::Result<JsValue, JsVal
         .map_err(|e| thrown(Error::new(e.to_string())))
 }
 
-fn document_of(document: &Document) -> std::result::Result<JsValue, JsValue> {
+fn with_bytes(value: &impl Serialize) -> std::result::Result<JsValue, JsValue> {
     let serializer = serde_wasm_bindgen::Serializer::new()
         .serialize_missing_as_null(true)
         .serialize_maps_as_objects(true);
-    document
+    value
         .serialize(&serializer)
         .map_err(|e| thrown(Error::new(e.to_string())))
 }
@@ -318,7 +318,7 @@ impl ProgressTracker for Progress {
 
     fn read_so_far(&self, so_far: &dyn Fn() -> Document) {
         if self.observer.wants_read_so_far().unwrap_or(false) {
-            if let Ok(document) = document_of(&so_far()) {
+            if let Ok(document) = with_bytes(&so_far()) {
                 let _ = self.observer.take_read_so_far(document);
             }
         }
@@ -455,7 +455,7 @@ impl RendererPlugin for JsPlugin {
         let returned = render
             .call3(
                 &self.plugin,
-                &document_of(document).map_err(caught)?,
+                &with_bytes(document).map_err(caught)?,
                 &capabilities,
                 &out,
             )
@@ -607,9 +607,22 @@ impl Library {
         Ok(id as f64)
     }
 
+    #[wasm_bindgen(unchecked_return_type = "Section")]
+    pub fn section(&self, id: f64, order: f64) -> Answer<JsValue> {
+        if order < 1.0 || order > u16::MAX as f64 || order.fract() != 0.0 {
+            return Err(thrown(Error::new("Invalid section number")));
+        }
+        to_js(&self.0.section(id as i64, order as u16).map_err(thrown)?)
+    }
+
+    #[wasm_bindgen(unchecked_return_type = "Document['assets'][number] | null")]
+    pub fn asset(&self, id: f64, path: &str) -> Answer<JsValue> {
+        with_bytes(&self.0.asset(id as i64, path).map_err(thrown)?)
+    }
+
     #[wasm_bindgen(unchecked_return_type = "Document")]
     pub fn document(&self, id: f64) -> Answer<JsValue> {
-        document_of(&self.0.document(id as i64).map_err(thrown)?)
+        with_bytes(&self.0.document(id as i64).map_err(thrown)?)
     }
 
     #[wasm_bindgen(js_name = storeMissingRead, unchecked_return_type = "Document[\"missing\"]")]
@@ -706,7 +719,7 @@ pub fn export_plugins_of(
 pub fn read_pages(request: JsValue, loader: PageLoader, observer: FetchObserver) -> Answer<JsValue> {
     let request: FetchRequest = from_js(request)?;
     let source = request.source(loader);
-    document_of(&followed(observer, |progress| source.read(progress))?)
+    with_bytes(&followed(observer, |progress| source.read(progress))?)
 }
 
 #[wasm_bindgen(js_name = readPagesAgain, unchecked_return_type = "Document")]
@@ -714,7 +727,7 @@ pub fn read_pages_again(source: String, loader: PageLoader, observer: FetchObser
     let source = Origin::of(&source)
         .and_then(|origin| origin.source(Arc::new(Loader(loader))))
         .map_err(thrown)?;
-    document_of(&followed(observer, |progress| source.read(progress))?)
+    with_bytes(&followed(observer, |progress| source.read(progress))?)
 }
 
 #[wasm_bindgen(js_name = pagesAgain)]
@@ -742,7 +755,7 @@ pub fn read_missing_of(
     let mut document: Document = from_js(document)?;
     let source = WebSource::new(vec![], Arc::new(Loader(loader)));
     followed(observer, |progress| source.read_missing(&mut document, progress))?;
-    document_of(&document)
+    with_bytes(&document)
 }
 
 #[wasm_bindgen(js_name = errorCodeForHttpStatus, unchecked_return_type = "ErrorCode")]

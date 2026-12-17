@@ -4,40 +4,38 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 generated="${root}/bindings/wasm/generated"
 profile=${1:-release}
-if [ "${profile}" != "release" ] && [ "${profile}" != "debug" ]; then
-  echo "usage: scripts/build_wasm.sh [debug]" >&2
-  exit 2
-fi
+case "$profile" in
+  debug) build=debug ;;
+  browser|release) build=release ;;
+  *) echo "usage: scripts/build_wasm.sh [debug|browser|release]" >&2; exit 2 ;;
+esac
 
-if ! llvm="$(brew --prefix llvm 2>/dev/null)/bin" || [ ! -x "${llvm}/clang" ]; then
-  echo "LLVM is needed to build SQLite for WebAssembly: brew install llvm" >&2
-  exit 1
+if [ -z "${CC_wasm32_unknown_unknown:-}" ] && command -v brew >/dev/null && llvm=$(brew --prefix llvm 2>/dev/null) && [ -x "$llvm/bin/clang" ]; then
+  export CC_wasm32_unknown_unknown="$llvm/bin/clang"
+  export AR_wasm32_unknown_unknown="${AR_wasm32_unknown_unknown:-$llvm/bin/llvm-ar}"
 fi
-export CC_wasm32_unknown_unknown="${llvm}/clang"
-export AR_wasm32_unknown_unknown="${llvm}/llvm-ar"
+export CC_wasm32_unknown_unknown="${CC_wasm32_unknown_unknown:-clang}"
+export AR_wasm32_unknown_unknown="${AR_wasm32_unknown_unknown:-llvm-ar}"
 
-cd "${root}"
-if [ "${profile}" == "debug" ]; then
-  cargo build -p rknit-wasm --target wasm32-unknown-unknown
-else
-  cargo build --release -p rknit-wasm --target wasm32-unknown-unknown
-fi
-
-rm -rf "${generated}"
-wasm-bindgen --target web --out-dir "${generated}" \
-  "${root}/target/wasm32-unknown-unknown/${profile}/rknit_wasm.wasm"
-echo "Built ReadKnit's WebAssembly module and bindings into ${generated}"
+cd "$root"
+flags=(--locked -p rknit-wasm --target wasm32-unknown-unknown)
+if [ "$build" = release ]; then flags+=(--release); fi
+cargo build "${flags[@]}"
+target="${CARGO_TARGET_DIR:-$root/target}"
+wasm-bindgen --target web --out-dir "$generated" "$target/wasm32-unknown-unknown/$build/rknit_wasm.wasm"
+echo "Built ReadKnit's WebAssembly module and bindings into $generated"
 
 chrome="${READKNIT_CHROME_DIR:-${root}/../chrome-extension}"
-
-if [ "${profile}" == "debug" ]; then
-  if [ -d "${chrome}/extension" ]; then
-    mkdir -p "${chrome}/extension/engine/generated"
-    cp "${generated}/rknit_wasm.js" "${generated}/rknit_wasm_bg.wasm" "${chrome}/extension/engine/generated/"
-    echo "Updated ${chrome}/extension/engine/generated (debug)"
+if [ "$profile" = debug ]; then
+  if [ -d "$chrome/extension" ]; then
+    mkdir -p "$chrome/extension/engine/generated"
+    cp "$generated/rknit_wasm.js" "$generated/rknit_wasm_bg.wasm" "$chrome/extension/engine/generated/"
   fi
   exit 0
 fi
+
+"$root/bindings/third_party.sh" bindings/wasm wasm32-unknown-unknown "$generated/THIRD-PARTY-LICENSES.md"
+if [ "$profile" = browser ]; then exit 0; fi
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "${root}/Cargo.toml" | head -1)
 work=$(mktemp -d)
@@ -46,7 +44,6 @@ package="${work}/rknit-wasm"
 mkdir -p "${package}"
 cp "${generated}"/* "${root}/LICENSE" "${package}/"
 cp "${root}/bindings/wasm/README.md" "${package}/README.md"
-"${root}/bindings/third_party.sh" bindings/wasm wasm32-unknown-unknown "${package}/THIRD-PARTY-LICENSES.md"
 cat > "${package}/package.json" <<EOF
 {
   "name": "rknit-wasm",
@@ -64,14 +61,8 @@ mkdir -p "${root}/dist"
 (cd "${root}/dist" && npm pack --silent "${package}" > /dev/null)
 echo "Packed dist/rknit-wasm-${version}.tgz"
 
-if [ -d "${chrome}/extension" ]; then
-  mkdir -p "${chrome}/vendor"
-  cp "${root}/dist/rknit-wasm-${version}.tgz" "${chrome}/vendor/"
-  (
-    cd "${chrome}"
-    rm -rf node_modules/rknit-wasm
-    npm install --prefer-offline --no-audit --no-fund "file:vendor/rknit-wasm-${version}.tgz"
-    npm run --silent postinstall
-  )
-  echo "Installed rknit-wasm ${version} into ${chrome}"
+if [ -d "$chrome/extension" ]; then
+  mkdir -p "$chrome/extension/engine/generated"
+  cp "$package/rknit_wasm.js" "$package/rknit_wasm_bg.wasm" "$package/THIRD-PARTY-LICENSES.md" "$chrome/extension/engine/generated/"
+  echo "Installed rknit-wasm $version into $chrome"
 fi

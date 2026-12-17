@@ -85,6 +85,23 @@ test('fetching through a page loader stores the document and reports every downl
   assert.deepEqual(follow.failures, []);
 });
 
+test('individual section and asset reads match the stored rows', () => {
+  const library = Library.inMemory();
+  const { id } = fetchHandbook(library, savedHandbook());
+  const { sections, assets } = library.document(id);
+  const section = library.section(id, 2);
+  assert.deepEqual(section, { ...sections[1], sections: [] });
+  for (const order of [0, 1.5, NaN, sections.length + 1, 65537]) {
+    assert.throws(() => library.section(id, order));
+  }
+  assert.ok(assets.length);
+  const asset = library.asset(id, assets[0].path);
+  assert.ok(asset.data instanceof Uint8Array);
+  assert.deepEqual(asset, assets[0]);
+  assert.equal(library.asset(id, 'absent.png'), null);
+  library.free();
+});
+
 test('refetch re-downloads pages from the stored origin and reports page count to the observer', () => {
   const library = Library.inMemory();
   const links = CHAPTERS.slice(0, 2).map((chapter) => ({ url: HANDBOOK + chapter }));
