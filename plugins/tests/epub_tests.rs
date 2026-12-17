@@ -10,7 +10,6 @@ use std::path::Path;
 use test_book::*;
 use zip::{CompressionMethod, ZipArchive};
 
-/// The folder of the test book's package, in its expected layout.
 const TEST_BOOK_DIR: &str = concat!(env!("READKNIT_FIXTURES"), "/test_book");
 
 fn test_epub() -> Epub {
@@ -22,7 +21,6 @@ fn test_epub() -> Epub {
     }
 }
 
-/// Lays the test book out as its EPUB package and returns its files by path.
 fn laid_out_package() -> BTreeMap<String, Vec<u8>> {
     let mut memory = Memory::default();
     test_epub()
@@ -32,12 +30,10 @@ fn laid_out_package() -> BTreeMap<String, Vec<u8>> {
     memory.files
 }
 
-/// Returns the expected `.epub` filename derived from the test book's title.
 fn epub_name() -> String {
     format!("{}.epub", safe_export_stem(&test_document().details.title))
 }
 
-/// Returns the test book's EPUB file.
 fn epub_file() -> ZipArchive<Cursor<Vec<u8>>> {
     let mut memory = Memory::default();
     test_epub()
@@ -141,7 +137,6 @@ fn exported_mimetype() {
     assert_file_content("mimetype");
 }
 
-/// The EPUB must contain exactly the files of the laid-out package, byte for byte.
 #[test]
 fn exported_epub_file() {
     let mut epub = epub_file();
@@ -162,8 +157,6 @@ fn exported_epub_file() {
     }
 }
 
-/// An EPUB rendered in memory must be byte-for-byte identical to the file
-/// written to disk and named after the book.
 #[test]
 fn an_epub_in_memory_is_the_epub_file() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("test_book");

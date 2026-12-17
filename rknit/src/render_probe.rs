@@ -1,7 +1,3 @@
-//! One installed browser with a temporary profile. Each download worker
-//! can use a separate tab. Only page HTML goes through DevTools. The
-//! ordinary downloader handles robots.txt, sitemaps, feeds and binary assets.
-
 mod pipe;
 
 use pipe::{Pipe, TIMEOUT};
@@ -163,8 +159,6 @@ impl Browser {
     }
 }
 
-/// Wait one second after load, independently per tab. A new main document
-/// during that second restarts the wait. Ignore responses from iframes.
 fn wait_for_document(events: Receiver<Value>, frame: &Value, url: &str) -> Result<()> {
     let deadline = Instant::now() + TIMEOUT;
     let mut ready = None;

@@ -1,14 +1,3 @@
-//! UniFFI bindings for ReadKnit (Swift and other UniFFI targets). Core types
-//! cross the FFI boundary as typed records without JSON serialization. Apps
-//! provide a [`PageLoader`] (for example, backed by a web view with the user's
-//! session) and a [`FetchObserver`]; when no loader is supplied, pages and
-//! images are downloaded over direct HTTP.
-//!
-//! Every call blocks until completion. Call methods off the main thread—
-//! especially any call taking a [`PageLoader`] (`Library::fetch`, `refetch`,
-//! `read_missing`, `load_tokenizer`, `discover_toc`)—because web-view loaders
-//! typically dispatch work onto the main thread.
-
 use rknit_api::plugin::RendererPlugin;
 use rknit_core::contract;
 use rknit_core::contract::{Disk, Error, ErrorCode, Output, ProgressTracker, Rendering, Result};
@@ -161,10 +150,8 @@ pub enum ExportGroupId {
     CloudDocs,
 }
 
-/// Metadata for an available export format and its UI group.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ExportFormatInfo {
-    /// Plugin format ID used to select this format during export.
     pub id: String,
     pub group: ExportGroupId,
     pub group_label: String,
@@ -172,27 +159,21 @@ pub struct ExportFormatInfo {
     pub description: String,
 }
 
-/// Options for exporting one or more formats in a single call.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct BundleExportOptions {
-    /// Format IDs to export (`ExportFormatInfo::id`).
     pub formats: Vec<String>,
     pub epub_css: String,
     pub epub_cover_file: Option<String>,
     pub chunk_options: Option<ChunkOptions>,
 }
 
-/// Result returned by [`Library::export_bundle`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct BundleExportResult {
-    /// Suggested filename (single format file or `.zip` bundle).
     pub filename: String,
-    /// Exported format IDs in catalog order.
     pub formats: Vec<String>,
     pub output_path: String,
 }
 
-/// Options controlling structure-preserving embedding chunk generation.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ChunkOptions {
     pub max_tokens: u32,
@@ -212,7 +193,6 @@ impl From<ChunkOptions> for ChunkConfig {
     }
 }
 
-/// One retrieval-ready chunk returned across FFI.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ChunkRecord {
     pub chunk_id: String,
@@ -266,8 +246,6 @@ impl From<Chunk> for ChunkRecord {
     }
 }
 
-/// A token counter implemented in Swift, so that callers can plug in a
-/// custom native tokenizer.
 #[uniffi::export(with_foreign)]
 pub trait TokenCounter: Send + Sync {
     fn name(&self) -> String;
@@ -289,33 +267,26 @@ impl Tokenizer for ForeignTokenizer {
     }
 }
 
-/// A loaded tokenizer ready to size chunks across one or many exports.
 #[derive(uniffi::Object)]
 pub struct RuntimeTokenizer(Box<dyn Tokenizer>);
 
 #[uniffi::export]
 impl RuntimeTokenizer {
-    /// Creates the built-in token estimator for Unicode words and code. It
-    /// needs no download.
     #[uniffi::constructor]
     pub fn heuristic() -> Arc<RuntimeTokenizer> {
         Arc::new(RuntimeTokenizer(Box::new(HeuristicTokenizer)))
     }
 
-    /// Loads a `.tiktoken` or Hugging Face `tokenizer.json` file from bytes.
     #[uniffi::constructor]
     pub fn from_bytes(name: String, format: TokenizerFormat, bytes: Vec<u8>) -> Answer<Arc<RuntimeTokenizer>> {
         Ok(Arc::new(RuntimeTokenizer(load_tokenizer(name, format, &bytes)?)))
     }
 
-    /// Loads a tokenizer from raw bytes, and detects whether they are a
-    /// `tokenizer.json` or a `.tiktoken` file.
     #[uniffi::constructor]
     pub fn from_auto_bytes(name: String, bytes: Vec<u8>) -> Answer<Arc<RuntimeTokenizer>> {
         Ok(Arc::new(RuntimeTokenizer(load_tokenizer_auto(name, &bytes)?)))
     }
 
-    /// Wraps a Swift-provided `TokenCounter` implementation.
     #[uniffi::constructor]
     pub fn from_counter(counter: Arc<dyn TokenCounter>) -> Arc<RuntimeTokenizer> {
         let label = counter.name();
@@ -331,7 +302,6 @@ impl RuntimeTokenizer {
     }
 }
 
-/// The reason a call failed, and whether a retry may help (`code`).
 #[derive(Debug, uniffi::Error)]
 pub enum ReadKnitError {
     Failed { reason: String, code: ErrorCode },
@@ -369,26 +339,17 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for ReadKnitError {
     }
 }
 
-/// Returns the error code for an unsuccessful HTTP status, so that a loader
-/// can report its failures the same way the engine does.
 #[uniffi::export]
 pub fn error_code_for_http_status(status: u16) -> ErrorCode {
     ErrorCode::of_http_status(status)
 }
 
-/// Downloads remote resources on the engine's behalf using the host app's
-/// session (such as an authenticated web view).
 #[uniffi::export(with_foreign)]
 pub trait PageLoader: Send + Sync {
-    /// Fetches text at `url`: rendered page HTML, or plain text such as a
-    /// feed, sitemap, `robots.txt`, or `tdmrep.json`.
     fn page(&self, url: String) -> std::result::Result<String, ReadKnitError>;
-    /// Fetches raw bytes at `url`, such as an image or a tokenizer vocabulary.
     fn file(&self, url: String) -> std::result::Result<Vec<u8>, ReadKnitError>;
 }
 
-/// Routes the engine's downloads through the app's loader. Without a loader,
-/// downloads use direct HTTP.
 struct Loader(Arc<dyn PageLoader>);
 
 impl Downloader for Loader {
@@ -408,9 +369,6 @@ fn downloader(loader: Option<Arc<dyn PageLoader>>) -> Arc<dyn Downloader> {
     }
 }
 
-/// Loads the page at `address` through `page` and every other URL through
-/// `rest`. A table of contents is found again in its page as the app's web
-/// view renders it, however the other URLs are downloaded.
 struct PageThrough {
     address: String,
     page: Arc<dyn Downloader>,
@@ -436,26 +394,18 @@ impl Downloader for PageThrough {
     }
 }
 
-/// One download of a fetch: a page or an image.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Download {
     pub url: String,
-    /// `text/html` for a page, or the image's media type for an image
     pub media_type: String,
 }
 
-/// Observes the progress of a fetch.
 #[uniffi::export(with_foreign)]
 pub trait FetchObserver: Send + Sync {
     fn did_download(&self, download: Download);
-    /// Called when a download fails. Returns whether the fetch continues
-    /// without the failed item.
     fn did_fail(&self, download: Download, reason: String) -> bool;
     fn will_download_pages(&self, count: u16);
     fn will_download_images(&self, count: u16);
-    /// Returns `true` if the fetch should be cancelled (checked before each
-    /// download and before persisting the document). A cancelled fetch fails
-    /// and stores nothing.
     fn is_cancelled(&self) -> bool;
 }
 
@@ -496,26 +446,16 @@ impl ProgressTracker for Progress {
     }
 }
 
-/// Parameters for [`Library::fetch`].
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FetchRequest {
-    /// Page URLs nested to match the desired section hierarchy.
     pub urls: Vec<UrlDesc>,
-    /// Existing document ID whose sections and images will be replaced (keeping
-    /// its metadata), or `None` to create a new document.
     pub replacing: Option<i64>,
-    /// User-supplied metadata overrides (used only when creating a new document).
     pub details: Details,
-    /// Serialized origin JSON stored with the document for future refetches.
     pub source: String,
-    /// Whether to also fetch linked same-site pages into an appendix.
     pub follow_internal_links: bool,
-    /// Maximum number of concurrent downloads.
     pub jobs: u32,
 }
 
-/// Handle to a SQLite document library (created if absent). Each method opens
-/// its own connection, so a `Library` instance can be shared across threads.
 #[derive(uniffi::Object)]
 pub struct Library {
     path: String,
@@ -526,8 +466,6 @@ impl Library {
         rknit_core::Library::open(&self.path)
     }
 
-    /// Exports document `id` with the built-in plugin for `format`, which
-    /// receives `settings`, and writes its single-file export to `file`.
     fn export_file(&self, id: i64, format: &str, settings: Settings, file: String) -> Answer<Rendering> {
         let document = self.open()?.document(id)?;
         let plugins = plugins(settings);
@@ -539,8 +477,6 @@ impl Library {
         Ok(Rendering::at(&output))
     }
 
-    /// Renders document `id` with the built-in plugin for `format`, and
-    /// writes its files into `folder`.
     fn export_folder(&self, id: i64, format: &str, folder: String) -> Answer<Rendering> {
         let document = self.open()?.document(id)?;
         let plugins = plugins(Settings::default());
@@ -557,36 +493,26 @@ impl Library {
         Arc::new(Library { path })
     }
 
-    /// Returns every document in the library, newest first.
     pub fn documents(&self) -> Answer<Vec<DocumentSummary>> {
         Ok(self.open()?.documents()?)
     }
 
-    /// Returns the outline of a document: its sections, without their
-    /// content.
     pub fn outline(&self, id: i64) -> Answer<DocumentOutline> {
         Ok(self.open()?.outline(id)?)
     }
 
-    /// Returns the sections of the library that contain every word of
-    /// `query`, best match first, at most `limit`. Only words of three
-    /// characters or more are searched for, and they match any part of a word.
     pub fn search(&self, query: String, limit: u32) -> Answer<Vec<SearchHit>> {
         Ok(self.open()?.search(&query, limit)?)
     }
 
-    /// Updates the details of a document.
     pub fn update_details(&self, id: i64, details: Details) -> Answer<()> {
         Ok(self.open()?.update_details(id, &details)?)
     }
 
-    /// Deletes a document with its sections and images.
     pub fn delete_document(&self, id: i64) -> Answer<()> {
         Ok(self.open()?.delete_document(id)?)
     }
 
-    /// Fetches pages into the library through `loader` (falling back to direct
-    /// HTTP when `loader` is `None`) and returns the document ID.
     pub fn fetch(
         &self,
         request: FetchRequest,
@@ -606,15 +532,6 @@ impl Library {
         Ok(self.open()?.fetch(&source, into, &request.source, &progress)?)
     }
 
-    /// Re-fetches a document from its stored origin and replaces its content
-    /// in place while preserving its ID and metadata.
-    ///
-    /// Pages are re-discovered from the origin's saved links, table of
-    /// contents, or picked page regions (preserving exclusions and picking up
-    /// newly added pages). `page` renders the origin page for discovery;
-    /// `loader` downloads the chapters and images (falling back to direct HTTP
-    /// when `None`). Fails if the document has no recorded origin. Returns the
-    /// document ID.
     pub fn refetch(
         &self,
         id: i64,
@@ -640,9 +557,6 @@ impl Library {
         Ok(library.fetch(&source, FetchInto::Replacing(id), &kept, &progress)?)
     }
 
-    /// Retries missing pages and images for a document through `loader` (or
-    /// direct HTTP when `None`), storing each newly fetched item at its
-    /// original position, and returns any items still missing.
     pub fn read_missing(
         &self,
         id: i64,
@@ -655,9 +569,6 @@ impl Library {
             .read_missing(id, &WebSource::new(vec![], downloader(loader)), &progress)?)
     }
 
-    /// Writes an unpacked EPUB package into `folder` for in-app chapter
-    /// previews, applying custom `css` on top of the default stylesheet.
-    /// Returns chapter file paths relative to `folder` in reading order.
     pub fn lay_out_preview(&self, id: i64, css: String, folder: String) -> Answer<Vec<String>> {
         let document = self.open()?.document(id)?;
         let package = EpubPackage { css, cover: None };
@@ -665,8 +576,6 @@ impl Library {
         Ok(chapter_paths(&document))
     }
 
-    /// Writes a document as an EPUB file. `cover_image_file` is a PNG, JPEG
-    /// or SVG image. `css` is applied on top of the reader stylesheet.
     pub fn export_epub(&self, id: i64, cover_image_file: String, css: String, file: String) -> Answer<Rendering> {
         let settings = Settings {
             css,
@@ -676,50 +585,38 @@ impl Library {
         self.export_file(id, "epub", settings, file)
     }
 
-    /// Writes a document as a folder of Markdown files: README.md with the
-    /// table of contents, one file per section, and the images.
     pub fn export_markdown(&self, id: i64, folder: String) -> Answer<Rendering> {
         self.export_folder(id, "markdown", folder)
     }
 
-    /// Writes a document as a section-level `.jsonl` corpus.
     pub fn export_jsonl(&self, id: i64, file: String) -> Answer<Rendering> {
         self.export_file(id, "jsonl", Settings::default(), file)
     }
 
-    /// Writes a document as a single self-contained `.html` file (for Google Docs & Confluence).
     pub fn export_html(&self, id: i64, file: String) -> Answer<Rendering> {
         self.export_file(id, "html", Settings::default(), file)
     }
 
-    /// Writes a document as an Obsidian / Foam vault folder.
     pub fn export_obsidian(&self, id: i64, folder: String) -> Answer<Rendering> {
         self.export_folder(id, "obsidian", folder)
     }
 
-    /// Writes a document as a TextBundle v2 `.textpack` archive (Bear, Ulysses, Craft).
     pub fn export_textpack(&self, id: i64, file: String) -> Answer<Rendering> {
         self.export_file(id, "textpack", Settings::default(), file)
     }
 
-    /// Writes a document as Logseq outliner pages (`pages/` and `assets/`).
     pub fn export_logseq(&self, id: i64, folder: String) -> Answer<Rendering> {
         self.export_folder(id, "logseq", folder)
     }
 
-    /// Writes a document as Roam Research import JSON (`.roam.json`).
     pub fn export_roam(&self, id: i64, file: String) -> Answer<Rendering> {
         self.export_file(id, "roam", Settings::default(), file)
     }
 
-    /// Writes a document as a Notion Markdown & CSV `.notion.zip` archive.
     pub fn export_notion(&self, id: i64, file: String) -> Answer<Rendering> {
         self.export_file(id, "notion", Settings::default(), file)
     }
 
-    /// Exports the formats listed in `options` to `output_file`. A single
-    /// format writes its native output (or a `.zip` for multi-file formats);
-    /// multiple formats are bundled into one `.zip` organized by format group.
     pub fn export_bundle(
         &self,
         id: i64,
@@ -770,9 +667,6 @@ impl Library {
         })
     }
 
-    /// Returns the preset IDs ready to use without downloading: `"heuristic"`
-    /// plus any preset whose tokenizer file is already cached (beside this
-    /// library, or in `READKNIT_TOKENIZERS`).
     pub fn cached_tokenizer_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = TokenizerCache::beside_library(&self.path)
             .map(|cache| cache.cached_preset_ids().into_iter().collect())
@@ -781,9 +675,6 @@ impl Library {
         ids
     }
 
-    /// Loads a tokenizer preset, Hugging Face `org/model` slug, URL, or local
-    /// file path. Remote files are downloaded through `loader` (falling back to
-    /// direct HTTP when `loader` is `None`) and cached beside the library.
     pub fn load_tokenizer(&self, spec: String, loader: Option<Arc<dyn PageLoader>>) -> Answer<Arc<RuntimeTokenizer>> {
         let dl = downloader(loader);
         let tok = match TokenizerCache::beside_library(&self.path) {
@@ -793,7 +684,6 @@ impl Library {
         Ok(Arc::new(RuntimeTokenizer(tok)))
     }
 
-    /// Writes a document as structure-preserving embedding chunks in a `.jsonl` file.
     pub fn export_chunks(
         &self,
         id: i64,
@@ -809,7 +699,6 @@ impl Library {
         self.export_file(id, "chunks", settings, file)
     }
 
-    /// Chunks a stored document in memory and returns typed `ChunkRecord`s.
     pub fn chunk_document(
         &self,
         id: i64,
@@ -822,8 +711,6 @@ impl Library {
     }
 }
 
-/// Returns the plugin for `format` among `plugins`, the app's built-in
-/// plugins.
 fn registered<'p, 'a>(
     plugins: &'p [(ExportGroupId, Box<dyn RendererPlugin + 'a>)],
     format: &str,
@@ -831,8 +718,6 @@ fn registered<'p, 'a>(
     plugin_named(plugins, format).ok_or_else(|| Error::new(format!("Unsupported export format: {:?}", format)))
 }
 
-/// Returns the tokenizer the app counts tokens with: the tokenizer it
-/// loaded, or otherwise the heuristic estimator.
 fn counting_with(tokenizer: &Option<Arc<RuntimeTokenizer>>) -> &dyn Tokenizer {
     match tokenizer {
         Some(loaded) => loaded.0.as_ref(),
@@ -840,9 +725,6 @@ fn counting_with(tokenizer: &Option<Arc<RuntimeTokenizer>>) -> &dyn Tokenizer {
     }
 }
 
-/// Discovers candidate tables of contents on `page_html` at `page_url`, ranked
-/// best first. When `search_site` is `true`, also inspects linked contents pages, feeds
-/// and `sitemap.xml` via `loader` (or direct HTTP when `None`).
 #[uniffi::export]
 pub fn discover_toc(
     page_html: String,
@@ -857,15 +739,11 @@ pub fn discover_toc(
     }
 }
 
-/// Extracts deduplicated web page links from a user-selected HTML fragment
-/// (`html`) on `page_url`, preserving the markup's nesting hierarchy.
 #[uniffi::export]
 pub fn links_in_html(html: String, page_url: String) -> Vec<UrlDesc> {
     toc_discovery::links_in_html(&html, &page_url)
 }
 
-/// Returns the catalog of built-in export formats grouped under `Reading`,
-/// `Embedding / LLM-Friendly`, `PKB`, and `Cloud Docs`.
 #[uniffi::export]
 pub fn export_catalog() -> Vec<ExportFormatInfo> {
     plugins(Settings::default())
@@ -883,13 +761,11 @@ pub fn export_catalog() -> Vec<ExportFormatInfo> {
         .collect()
 }
 
-/// Returns the supported model-first embedding tokenizer presets.
 #[uniffi::export]
 pub fn tokenizer_presets() -> Vec<TokenizerPreset> {
     core_tokenizer_presets()
 }
 
-/// Returns the default chunking options (512 max tokens, 64 overlap, heading context and image alt enabled).
 #[uniffi::export]
 pub fn default_chunk_options() -> ChunkOptions {
     let d = ChunkConfig::default();
@@ -901,8 +777,6 @@ pub fn default_chunk_options() -> ChunkOptions {
     }
 }
 
-/// Validates and resolves a tokenizer spec (`id`, Hugging Face `org/model`, URL, or file path).
-/// Returns the download URL when a remote fetch is required, or an empty string for the heuristic or a local file.
 #[uniffi::export]
 pub fn tokenizer_download_url(spec: String) -> Answer<String> {
     Ok(match resolve_tokenizer_spec(&spec)? {

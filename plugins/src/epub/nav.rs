@@ -1,11 +1,7 @@
-//! The navigation document, which an EPUB 3 reading system shows as the table of contents: the
-//! sections, with their nesting.
-
 use super::{chapter_rel_path, section_label};
 use crate::html::escaped;
 use rknit_api::ir::{Document, Section};
 
-/// Appends the list items of `sections`, numbered in reading order starting from `order`.
 fn items(sections: &[Section], order: &mut u16, indent: usize, out: &mut String) {
     let pad = "  ".repeat(indent);
     for section in sections {

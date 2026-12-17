@@ -1,7 +1,3 @@
-//! Writes a document as an EPUB 3 package. `EpubPackage` lays out the package
-//! files (also used for in-app previews), and `Epub` zips them into a `.epub`
-//! archive.
-
 mod chapter;
 mod content_opf;
 mod nav;
@@ -35,36 +31,26 @@ const CONTAINER_XML_TEMPLATE: &str = r###"<?xml version="1.0" encoding="UTF-8"?>
   </rootfiles>
 </container>"###;
 
-/// Folder of the chapter files inside the EPUB.
 const TEXTS_FOLDER: &str = "Texts";
 
-/// The stylesheet applied to every book.
 const READER_CSS: &str = include_str!("reader.css");
 
-/// Path of the reader stylesheet inside the EPUB.
 const READER_CSS_PATH: &str = "Styles/reader.css";
 
-/// Path of the book's custom CSS inside the EPUB. It is linked after the reader stylesheet, so its
-/// rules take precedence.
 const BOOK_CSS_PATH: &str = "Styles/book_stylesheet.css";
 
-/// Path of the navigation document inside the EPUB.
 const NAV_PATH: &str = "nav.xhtml";
 
-/// Path inside the EPUB of the table of contents for reading systems older than EPUB 3.
 const NCX_PATH: &str = "toc.ncx";
 
 fn chapter_file_name(display_order: u16) -> String {
     format!("file-{}.html", display_order)
 }
 
-/// Path of a chapter's file inside the EPUB.
 fn chapter_rel_path(display_order: u16) -> String {
     format!("{}/{}", TEXTS_FOLDER, chapter_file_name(display_order))
 }
 
-/// Returns the title used to head and list a section's chapter: its own title, or its position in
-/// the book when it has none, because a contents entry without text cannot be selected.
 fn section_label(section: &Section, order: u16) -> String {
     if section.title.trim().is_empty() {
         format!("Section {}", order)
@@ -73,27 +59,18 @@ fn section_label(section: &Section, order: u16) -> String {
     }
 }
 
-/// Returns the paths of `document`'s chapter files in its package, in reading order. A preview of
-/// the package displays each section from its file.
 pub fn chapter_paths(document: &Document) -> Vec<String> {
     (1..=sections_in_order(document).len() as u16)
         .map(chapter_rel_path)
         .collect()
 }
 
-/// Lays out an unzipped EPUB 3 package into an [`Output`]: chapter XHTML files,
-/// images, stylesheets, `content.opf`, `nav.xhtml`, `toc.ncx`, and container
-/// metadata. Used both to build `.epub` archives and to render local previews.
 pub struct EpubPackage {
-    /// Custom CSS appended after the built-in reader stylesheet.
     pub css: String,
-    /// Optional cover image asset (not required when rendering a preview).
     pub cover: Option<Asset>,
 }
 
 impl EpubPackage {
-    /// Lays the package out in the folder `output`. `mimetype` is written first, as an EPUB file
-    /// requires.
     pub fn lay_out(&self, document: &Document, output: &mut dyn Output) -> Result<()> {
         let document = &*with_readable_images(document);
         output.write("mimetype", MIME_TYPE_CONTENT.as_bytes())?;
@@ -135,10 +112,6 @@ impl EpubPackage {
     }
 }
 
-/// Returns `document` with images that an EPUB can contain. Older readers cannot display WebP, so a
-/// WebP image is redrawn as PNG when it has transparency and as JPEG otherwise. Its path gets that
-/// extension, and the content refers to it there. An image that cannot be decoded is kept
-/// unchanged.
 fn with_readable_images(document: &Document) -> Cow<'_, Document> {
     if !document.assets.iter().any(|asset| asset.mime_type == MimeType::WEBP) {
         return Cow::Borrowed(document);
@@ -178,8 +151,6 @@ fn with_readable_images(document: &Document) -> Cow<'_, Document> {
     Cow::Owned(readable)
 }
 
-/// Redraws a WebP image as PNG when it has transparency and as JPEG otherwise, and returns it with
-/// its type.
 fn redrawn(webp: &[u8]) -> Option<(Vec<u8>, MimeType)> {
     let picture = image::load_from_memory_with_format(webp, image::ImageFormat::WebP).ok()?;
     let mut redrawn = std::io::Cursor::new(Vec::new());
@@ -193,8 +164,6 @@ fn redrawn(webp: &[u8]) -> Option<(Vec<u8>, MimeType)> {
     }
 }
 
-/// Returns the cover image for an EPUB: `data`, a PNG, JPEG or SVG image, as its file `extension`
-/// specifies.
 pub fn cover(extension: &str, data: Vec<u8>) -> Result<Asset> {
     let extension = extension.to_lowercase();
     let mime_type = MimeType::of_extension(&extension)
@@ -207,7 +176,6 @@ pub fn cover(extension: &str, data: Vec<u8>) -> Result<Asset> {
     })
 }
 
-/// Reads the cover image for an EPUB from a PNG, JPEG or SVG file.
 pub fn cover_from_file(file: &str) -> Result<Asset> {
     let path = Path::new(file);
     let extension = path
@@ -219,7 +187,6 @@ pub fn cover_from_file(file: &str) -> Result<Asset> {
     cover(extension, data)
 }
 
-/// Writes a document as an EPUB file: its package, zipped.
 pub struct Epub {
     pub package: EpubPackage,
 }
@@ -236,7 +203,6 @@ impl RendererPlugin for Epub {
         }
     }
 
-    /// Writes the EPUB file, named after the book.
     fn render(
         &self,
         document: &Document,

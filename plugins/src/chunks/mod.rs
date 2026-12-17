@@ -1,9 +1,3 @@
-//! Embedding-ready AST chunk exporter.
-//!
-//! Splits `rknit_api::ir::Document` sections over their typed block structure
-//! with configurable `max_tokens`, `overlap_tokens`, heading breadcrumb
-//! injection, image `alt` inclusion, and runtime-loaded tokenizers.
-
 mod chunker;
 mod registry;
 mod tokenizer;

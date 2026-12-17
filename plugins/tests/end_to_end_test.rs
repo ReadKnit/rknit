@@ -1,6 +1,3 @@
-//! Runs the engine over the test sites: each site is read once into the IR, then every renderer
-//! runs over the same document.
-
 mod common;
 #[path = "../../fixtures/test_sites.rs"]
 #[allow(dead_code)]
@@ -28,9 +25,7 @@ use test_sites::*;
 
 #[derive(Clone, Copy, Debug)]
 enum Site {
-    /// Tutorials with images and Swift code blocks, plus the tutorials they link to.
     Tutorials,
-    /// Book chapters that link to sections of each other.
     Handbook,
 }
 
@@ -51,7 +46,6 @@ impl Site {
         }
     }
 
-    /// The pages the user asks the engine to fetch.
     fn sitemap(self) -> Vec<UrlDesc> {
         match self {
             Site::Tutorials => sitemap_from_html_str(SITEMAP_CONTAINER, TUTORIALS_URL),
@@ -59,7 +53,6 @@ impl Site {
         }
     }
 
-    /// The site's document, read once for all the tests in this file.
     fn book(self) -> &'static Document {
         static TUTORIALS_BOOK: OnceLock<Document> = OnceLock::new();
         static HANDBOOK_BOOK: OnceLock<Document> = OnceLock::new();
@@ -92,7 +85,6 @@ impl Site {
     }
 }
 
-/// Renders a section's content as HTML, with its links and images unchanged from the IR.
 fn content_html(section: &Section) -> String {
     Html {
         href: &|href| href.to_string(),
@@ -101,7 +93,6 @@ fn content_html(section: &Section) -> String {
     .blocks(&section.blocks)
 }
 
-/// Renders a section's content as Markdown, with its links and images unchanged from the IR.
 fn content_markdown(section: &Section) -> String {
     let none = std::collections::HashSet::new();
     Markdown {
@@ -111,7 +102,6 @@ fn content_markdown(section: &Section) -> String {
     .blocks(&section.blocks)
 }
 
-/// Returns each section of the book with its display order.
 fn in_order(book: &Document) -> Vec<(u16, &Section)> {
     (1..).zip(sections_in_order(book)).collect()
 }
@@ -133,7 +123,6 @@ fn html_text_with_alt(html: &str) -> String {
     without_whitespace(doc.text_contents().as_str())
 }
 
-/// Fails with the position where two texts differ, instead of printing the whole chapter.
 fn assert_same_text(actual: &str, expected: &str, what: &str) {
     let actual: Vec<char> = actual.chars().collect();
     let expected: Vec<char> = expected.chars().collect();
@@ -155,14 +144,11 @@ fn assert_same_text(actual: &str, expected: &str, what: &str) {
     );
 }
 
-/// Returns whether `heading` is the chapter's title. A contents entry may be numbered ("4.1. What
-/// Is a Tally?") when the page's heading is not.
 fn is_title_of(heading: &str, chapter: &Section) -> bool {
     let unnumbered = chapter.title.trim_start_matches(|c: char| !c.is_alphabetic());
     without_whitespace(heading).to_lowercase() == without_whitespace(unnumbered).to_lowercase()
 }
 
-/// Returns the text of a chapter's page without its title heading.
 fn text_without_title_heading(content: &kuchikikiki::NodeRef, chapter: &Section) -> String {
     let title_heading = content
         .select("h1, h2, h3, h4, h5, h6")
@@ -183,16 +169,12 @@ fn text_without_title_heading(content: &kuchikikiki::NodeRef, chapter: &Section)
     }
 }
 
-/// A cross-chapter fragment link from the source site.
 struct SectionLink {
     from: u16,
     to: u16,
-    /// Whitespace-stripped text of the target element identified by the fragment.
     section_text: String,
 }
 
-/// Collects every cross-chapter fragment link in `book`, resolving target text
-/// from the original fixture HTML pages.
 fn section_links(site: Site, book: &Document) -> Vec<SectionLink> {
     let chapters = in_order(book);
     let mut links = vec![];
@@ -238,8 +220,6 @@ fn markdown_options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH
 }
 
-/// Extracts visible text from Markdown, ignoring image `alt` text (matching
-/// plain page text extraction).
 fn markdown_text(markdown: &str) -> String {
     let mut text = String::new();
     let mut images = 0;
@@ -254,7 +234,6 @@ fn markdown_text(markdown: &str) -> String {
     without_whitespace(text.as_str())
 }
 
-/// Returns every link and image destination that a Markdown reader finds in the file.
 fn markdown_destinations(markdown: &str) -> Vec<String> {
     Parser::new_ext(markdown, markdown_options())
         .filter_map(|event| match event {
@@ -369,7 +348,6 @@ fn no_chapter_repeats_its_title_as_a_heading() {
     }
 }
 
-/// Returns the level of every heading that has an id, keyed by that id.
 fn heading_levels(html: &str) -> std::collections::BTreeMap<String, i32> {
     kuchikikiki::parse_html()
         .one(html)
@@ -404,7 +382,6 @@ fn chapters_keep_the_outline_of_their_page() {
     assert!(chapters_with_an_outline >= 5);
 }
 
-/// Returns the text of every code block in the HTML, with its whitespace.
 fn code_blocks(html: &str) -> Vec<String> {
     kuchikikiki::parse_html()
         .one(html)
@@ -681,7 +658,6 @@ fn jsonl_records_are_the_chapters_in_reading_order() {
     }
 }
 
-/// Returns the formulas of `blocks` in reading order, as their TeX.
 fn formulas(blocks: &[Block]) -> Vec<String> {
     let mut found = vec![];
     visit_inlines(blocks, &mut |inline| {

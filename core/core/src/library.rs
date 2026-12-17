@@ -1,7 +1,3 @@
-//! SQLite-backed document library storing documents as IR alongside their
-//! nested sections, embedded images, and full-text search index. Documents are
-//! fetched once and can then be read, searched, or exported in any format.
-
 use super::search::{self, SearchHit};
 use crate::Stored;
 use rknit_api::contract::{has_no_page, sections_in_order, Error, ProgressTracker, Result, Source};
@@ -48,25 +44,18 @@ CREATE TABLE IF NOT EXISTS assets (
 CREATE INDEX IF NOT EXISTS sections_parent ON sections(parent_id);
 "#;
 
-/// Metadata summary for a stored document (without section content or images).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DocumentSummary {
     pub id: i64,
     #[serde(flatten)]
     pub details: Details,
     pub section_count: u32,
-    /// Creation timestamp (Unix seconds since 1970-01-01 UTC).
     pub created_at: i64,
-    /// Serialized JSON origin describing where the document's pages came from
-    /// so it can be refetched later (`"null"` if unknown).
     pub source: String,
-    /// Missing pages and transient image failures from the most recent fetch.
     pub missing: Vec<Missing>,
-    /// Sites that declared AI or data-mining reservations during the fetch.
     pub reserved: Vec<Reservation>,
 }
 
-/// Entry in a document's nested section outline.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OutlineSection {
     pub title: String,
@@ -75,7 +64,6 @@ pub struct OutlineSection {
     pub sections: Vec<OutlineSection>,
 }
 
-/// Document metadata together with its nested section outline.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DocumentOutline {
     pub id: i64,
@@ -83,23 +71,16 @@ pub struct DocumentOutline {
     pub sections: Vec<OutlineSection>,
 }
 
-/// Target destination when storing a fetched document.
 #[derive(Debug, Clone, Copy)]
 pub enum FetchInto<'a> {
-    /// Insert as a new document, falling back to source-inferred metadata for
-    /// any empty field in `Details`.
     NewDocument(&'a Details),
-    /// Replace sections and images of an existing document while keeping its
-    /// ID and metadata.
     Replacing(i64),
 }
 
-/// SQLite-backed library of saved documents with full-text search.
 pub struct Library {
     connection: Connection,
 }
 
-/// Returns the UTC date of a timestamp (the civil-from-days algorithm).
 fn date_of(seconds_since_epoch: i64) -> Date {
     let days = seconds_since_epoch.div_euclid(86_400) + 719_468;
     let era = days.div_euclid(146_097);
@@ -125,8 +106,6 @@ fn no_document(id: i64) -> Error {
     Error::new(format!("The library has no document {}", id))
 }
 
-/// Stores `assets` as images of document `document_id`, in addition to the
-/// images it already has.
 fn store_assets<'a>(
     transaction: &rusqlite::Transaction,
     document_id: i64,
@@ -143,7 +122,6 @@ fn store_assets<'a>(
     Ok(())
 }
 
-/// Stores `missing` as the missing items of document `document_id`, replacing the previous list.
 fn store_missing(transaction: &rusqlite::Transaction, document_id: i64, missing: &[Missing]) -> Result<()> {
     transaction
         .execute(
@@ -154,9 +132,6 @@ fn store_missing(transaction: &rusqlite::Transaction, document_id: i64, missing:
     Ok(())
 }
 
-/// Stores the nested sections of `document`, its images and its missing
-/// items as the content of document `document_id`, replacing the previous
-/// content.
 fn store_content(transaction: &rusqlite::Transaction, document_id: i64, document: &Document) -> Result<()> {
     transaction
         .execute("DELETE FROM assets WHERE document_id = ?1", [document_id])
@@ -211,8 +186,6 @@ fn store_content(transaction: &rusqlite::Transaction, document_id: i64, document
     store_assets(transaction, document_id, document.assets.iter())
 }
 
-/// The stored row of a section: its title, its attribution and its blocks as
-/// JSON, and the number of its direct sub-sections.
 #[derive(PartialEq)]
 struct SectionRow {
     title: String,
@@ -232,14 +205,6 @@ impl SectionRow {
     }
 }
 
-/// Persists updates produced by retrying missing items for `document_id`:
-///
-/// - updates sections whose serialized row differs from `stored`;
-/// - inserts assets whose path is not already in `had`;
-/// - replaces the document's `missing` list.
-///
-/// All other rows remain untouched. The section tree structure must match the
-/// stored document.
 fn store_changes(
     transaction: &rusqlite::Transaction,
     document_id: i64,
@@ -291,8 +256,6 @@ fn store_changes(
     store_missing(transaction, document_id, &document.missing)
 }
 
-/// Nests each row under the row it names as its parent. Rows are in reading
-/// order, in which a parent always comes before its children.
 fn nest<T>(rows: Vec<(i64, Option<i64>, T)>, children: impl Fn(&mut T) -> &mut Vec<T>) -> Result<Vec<T>> {
     let mut top: Vec<T> = vec![];
     let mut pending = rows;
@@ -311,8 +274,6 @@ fn nest<T>(rows: Vec<(i64, Option<i64>, T)>, children: impl Fn(&mut T) -> &mut V
     Ok(top)
 }
 
-/// Returns the details the user provided. Each detail the user left empty
-/// takes the value the source proposes.
 fn given_or_proposed(given: &Details, proposed: &Details) -> Details {
     let or = |given: &String, proposed: &String| if given.is_empty() { proposed } else { given }.clone();
     Details {
@@ -324,8 +285,6 @@ fn given_or_proposed(given: &Details, proposed: &Details) -> Details {
     }
 }
 
-/// Reads a section without its sub-sections from the `title, attribution,
-/// blocks` columns of its row, which start at column `first`.
 fn section_of(row: &Row, first: usize) -> Result<Section> {
     Ok(Section {
         title: row.get(first).stored()?,
@@ -335,8 +294,6 @@ fn section_of(row: &Row, first: usize) -> Result<Section> {
     })
 }
 
-/// Older versions used the macOS location on Linux too. Keep opening that
-/// file when it exists, including when a browser host already points at it.
 fn default_library_path(os: &str, home: Option<&str>, data_home: Option<&str>) -> Result<String> {
     let home = home.filter(|path| !path.is_empty()).map(Path::new);
     let missing = || Error::new("HOME is not set. Set READKNIT_LIBRARY to the library file.");
@@ -357,8 +314,6 @@ fn default_library_path(os: &str, home: Option<&str>, data_home: Option<&str>) -
 }
 
 impl Library {
-    /// Returns the nonempty `READKNIT_LIBRARY` override or the platform's
-    /// library path. New Linux libraries use the XDG data directory.
     pub fn shared_path() -> Result<String> {
         if let Some(named) = std::env::var("READKNIT_LIBRARY").ok().filter(|named| !named.is_empty()) {
             return Ok(named);
@@ -370,8 +325,6 @@ impl Library {
         )
     }
 
-    /// Opens the SQLite library at `path`, creating parent directories and
-    /// initializing the schema if needed.
     pub fn open(path: &str) -> Result<Library> {
         if let Some(parent) = Path::new(path).parent() {
             std::fs::create_dir_all(parent)?;
@@ -384,7 +337,6 @@ impl Library {
         Ok(Library { connection })
     }
 
-    /// Opens an existing library without schema changes, respecting legacy MCP selections.
     pub fn open_mcp(path: &str) -> Result<Library> {
         let connection = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).stored()?;
         let legacy: bool = connection
@@ -411,9 +363,6 @@ impl Library {
         Ok(Library { connection })
     }
 
-    /// Fetches `source` and stores the resulting document according to `into`,
-    /// recording `description` as its `source` origin. Returns the document ID.
-    /// Stores nothing if the tracker cancels the fetch.
     pub fn fetch(
         &mut self,
         source: &dyn Source,
@@ -428,14 +377,6 @@ impl Library {
         self.store(&document, into, description)
     }
 
-    /// Stores a previously fetched [`Document`] according to `into`, saving
-    /// `description` as its origin JSON for future refetches, and returns the
-    /// document ID.
-    ///
-    /// Fails without modifying the library if no page in `document` could be
-    /// read (preventing empty documents or wiping out an existing document).
-    /// Clients that run fetching and storage in separate workers call `store`
-    /// directly; other clients call [`Library::fetch`].
     pub fn store(&mut self, document: &Document, into: FetchInto, description: &str) -> Result<i64> {
         if has_no_page(document) {
             let why = document
@@ -454,16 +395,10 @@ impl Library {
         }
     }
 
-    /// Searches all sections in the library for those containing every word in
-    /// `query` (case- and accent-insensitive substring match), returning up to
-    /// `limit` hits ranked best match first. Words shorter than three
-    /// characters are ignored.
     pub fn search(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>> {
         search::search(&self.connection, query, limit)
     }
 
-    /// Stores a document with `details`. Its creation time is the current
-    /// time of the storage's clock. Returns its id.
     fn add_document(&mut self, details: &Details, description: &str, document: &Document) -> Result<i64> {
         let transaction = self.connection.transaction().stored()?;
         transaction
@@ -486,8 +421,6 @@ impl Library {
         Ok(document_id)
     }
 
-    /// Replaces document `id` with a document: its sections and images are
-    /// replaced, and its details are kept.
     fn replace_document(&mut self, id: i64, description: &str, document: &Document) -> Result<()> {
         let transaction = self.connection.transaction().stored()?;
         let changed = transaction
@@ -504,11 +437,6 @@ impl Library {
         Ok(())
     }
 
-    /// Retries downloading missing pages and images for document `id` via
-    /// `source`, storing each newly retrieved item at its original position
-    /// ([`Library::store_missing_read`]). Failed pages stay missing regardless
-    /// of error kind; failed images stay missing only on transient errors.
-    /// Returns the remaining missing items. Stores nothing if cancelled.
     pub fn read_missing(
         &mut self,
         id: i64,
@@ -524,10 +452,6 @@ impl Library {
         Ok(document.missing)
     }
 
-    /// Persists the changes produced by [`Source::read_missing`] for document
-    /// `id`: updates modified sections, inserts newly downloaded assets, and
-    /// replaces the `missing` list. Used directly by clients that run fetching
-    /// and storage in separate workers.
     pub fn store_missing_read(&mut self, id: i64, document: &Document) -> Result<()> {
         let transaction =
             rusqlite::Transaction::new_unchecked(&self.connection, rusqlite::TransactionBehavior::Immediate)
@@ -543,19 +467,14 @@ impl Library {
         Ok(())
     }
 
-    /// Returns every document in the library, newest first.
     pub fn documents(&self) -> Result<Vec<DocumentSummary>> {
         self.summaries(None)
     }
 
-    /// Returns document `id` without its content: its details, its source
-    /// and its missing items.
     pub fn summary(&self, id: i64) -> Result<DocumentSummary> {
         self.summaries(Some(id))?.pop().ok_or_else(|| no_document(id))
     }
 
-    /// Returns every document, newest first, or only the document `only`
-    /// when it is given.
     fn summaries(&self, only: Option<i64>) -> Result<Vec<DocumentSummary>> {
         let mut statement = self
             .connection
@@ -601,9 +520,6 @@ impl Library {
             .collect()
     }
 
-    /// Returns the sections of document `id` in reading order, nested as
-    /// they are stored. `read` reads each section from the `columns` of its
-    /// row, which start at column 2.
     fn sections<T>(
         &self,
         id: i64,
@@ -626,8 +542,6 @@ impl Library {
         nest(sections, children)
     }
 
-    /// Returns the outline of document `id`: its sections, without their
-    /// content.
     pub fn outline(&self, id: i64) -> Result<DocumentOutline> {
         let summary = self.summary(id)?;
         let sections = self.sections(
@@ -651,8 +565,6 @@ impl Library {
         })
     }
 
-    /// Returns the single section of document `id` at 1-based `display_order`
-    /// without its nested subsections, sibling sections, or images.
     pub fn section(&self, id: i64, display_order: u16) -> Result<Section> {
         let mut statement = self
             .connection
@@ -668,8 +580,6 @@ impl Library {
         }
     }
 
-    /// Loads the complete [`Document`] (metadata, nested sections, and image
-    /// assets) for document `id`.
     pub fn document(&self, id: i64) -> Result<Document> {
         let summary = self.summary(id)?;
         let sections = self.sections(
@@ -706,7 +616,6 @@ impl Library {
         })
     }
 
-    /// Updates the details of a document.
     pub fn update_details(&mut self, id: i64, details: &Details) -> Result<()> {
         let changed = self.connection.execute(
             "UPDATE documents SET title = ?1, author = ?2, publisher = ?3, description = ?4, lang_code = ?5 WHERE id = ?6",
@@ -725,7 +634,6 @@ impl Library {
         Ok(())
     }
 
-    /// Deletes a document with its sections and images.
     pub fn delete_document(&mut self, id: i64) -> Result<()> {
         let removed = self
             .connection
@@ -775,7 +683,6 @@ mod tests {
         assert_eq!(linux(None), original);
     }
 
-    /// A source that reads nothing, like a fetch in which every page failed.
     struct NothingRead;
 
     impl Source for NothingRead {
@@ -822,8 +729,6 @@ mod tests {
         assert!(library.documents().unwrap().is_empty());
     }
 
-    /// A source that reads the document it contains. Its read of the missing
-    /// items fills the second chapter and adds an image.
     struct Reads(Document);
 
     impl Source for Reads {
@@ -855,8 +760,6 @@ mod tests {
         }
     }
 
-    /// A source of two chapters, the first with a sub-section, with the
-    /// details the source proposes for them.
     fn two_chapters() -> Reads {
         Reads(Document {
             details: Details {
@@ -991,8 +894,6 @@ mod tests {
         assert_eq!(plain_text(&library.section(id, 3).unwrap().blocks), "Now here.");
     }
 
-    /// Returns the id and `column` of every row of `table`, in the order the
-    /// rows were written. A row that is rewritten gets a new id.
     fn rows(library: &Library, table: &str, column: &str) -> Vec<(i64, String)> {
         let mut statement = library
             .connection
@@ -1049,8 +950,6 @@ mod tests {
         );
     }
 
-    /// Returns the results of a search for `query`: each section's document
-    /// title, section title and excerpt, with the matches in brackets.
     fn found(library: &Library, query: &str) -> Vec<(String, String, String)> {
         library
             .search(query, 10)

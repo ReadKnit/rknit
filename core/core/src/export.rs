@@ -1,31 +1,19 @@
-//! Export packaging: converts the files written by one or more renderer
-//! plugins into a single downloadable file or `.zip` archive. Shared by all
-//! ReadKnit clients regardless of plugin runtime.
-
 use rknit_api::contract::{safe_export_stem, Error, Memory, Output, Result, ZipArchive};
 use rknit_api::ir::Document;
 use rknit_api::plugin::{CapabilitiesProvider, RendererPlugin};
 
-/// Packaged export ready to save to disk or download.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exported {
-    /// Suggested filename: either the plugin's single output file or a `.zip`
-    /// archive named after the document.
     pub filename: String,
     pub bytes: Vec<u8>,
 }
 
-/// Plugin export descriptor for bundled multi-format exports: the plugin, its
-/// approved capabilities, and the archive folder assigned to its format group.
 pub struct Exporting<'a> {
     pub plugin: &'a dyn RendererPlugin,
     pub capabilities: &'a dyn CapabilitiesProvider,
     pub folder: &'a str,
 }
 
-/// Renders `document` into memory using `plugin`. If the plugin writes a
-/// single top-level file (no `/` in its path), also returns that filename so
-/// callers can emit it directly without wrapping it in a zip archive.
 fn written(
     document: &Document,
     plugin: &dyn RendererPlugin,
@@ -46,10 +34,6 @@ fn written(
     Ok((files, alone))
 }
 
-/// Exports `document` using `plugin` and `capabilities`. If the plugin writes
-/// a single top-level file, returns that file directly under the plugin's
-/// chosen name; otherwise returns a `.zip` archive named `<title>.<id>.zip`
-/// containing the files inside a folder named after the document.
 pub fn export(
     document: &Document,
     plugin: &dyn RendererPlugin,
@@ -71,12 +55,6 @@ pub fn export(
     })
 }
 
-/// Exports `document` across multiple plugins into a single `.zip` archive.
-/// A plugin that writes a single top-level file is placed directly inside its
-/// `Exporting::folder`; otherwise its files are placed in
-/// `<Exporting::folder>/<plugin_id>/`. Set `every` to `true` when exporting
-/// all available formats so the archive is named `<title>-all-formats.zip`
-/// instead of `<title>-export.zip`.
 pub fn export_together(document: &Document, plugins: &[Exporting], every: bool) -> Result<Exported> {
     let mut archive = ZipArchive::new();
     for Exporting {

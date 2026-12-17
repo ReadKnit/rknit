@@ -1,14 +1,8 @@
-//! Cross-section link resolution for multi-file renderers. Links targeting a
-//! page included in the document are rewritten to that section's local output
-//! file (preserving the anchor); external links remain unchanged.
-
 use crate::contract::{anchor_id, sections_in_order};
 use crate::ir::{Document, Section};
 use std::collections::HashMap;
 use url::Url;
 
-/// Returns a page address without its fragment, normalized the same way as a
-/// link resolved against a page (a bare host gains its trailing slash).
 pub fn page_key(address: &str) -> String {
     match Url::parse(address) {
         Ok(mut url) => {
@@ -19,16 +13,10 @@ pub fn page_key(address: &str) -> String {
     }
 }
 
-/// Maps section source URLs in a [`Document`] to local output filenames for
-/// cross-section link rewriting.
 pub struct Links {
-    /// Maps each normalized source URL to `(display_order, output_filename)`.
     files: HashMap<String, (u16, String)>,
 }
 
-/// Resolved internal link target within a document: section display order,
-/// output filename, and optional normalized anchor ID (`None` if targeting the
-/// top of the page).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
     pub order: u16,
@@ -37,8 +25,6 @@ pub struct Target {
 }
 
 impl Links {
-    /// Creates the links of `document`. `file_of` returns the name of the file a section is written to, given the
-    /// section's display order.
     pub fn new(document: &Document, file_of: impl Fn(u16, &Section) -> String) -> Links {
         Links {
             files: sections_in_order(document)
@@ -50,8 +36,6 @@ impl Links {
         }
     }
 
-    /// Returns the destination of `href` in the document, or `None` if the
-    /// document does not contain that page.
     pub fn target(&self, href: &str) -> Option<Target> {
         let (order, file) = self.files.get(&page_key(href))?;
         let fragment = href.split_once('#').map(|(_, fragment)| fragment).unwrap_or("");
@@ -63,7 +47,6 @@ impl Links {
         })
     }
 
-    /// Returns `href` as it is written in the file `file`.
     pub fn localize(&self, href: &str, file: &str) -> String {
         match self.target(href) {
             None => href.to_string(),

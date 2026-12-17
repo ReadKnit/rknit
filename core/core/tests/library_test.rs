@@ -1,6 +1,3 @@
-//! Integration tests for storing, listing, renaming, deleting, and
-//! re-fetching books in a SQLite library using local site fixtures.
-
 #[path = "../../../fixtures/test_sites.rs"]
 #[allow(dead_code)]
 mod test_sites;
@@ -36,7 +33,6 @@ fn downloader(site: &'static str) -> Arc<DownloaderFromLocalCache> {
     })
 }
 
-/// Returns a `WebSource` backed by a local fixture site.
 fn web(site: &'static str, urls: Vec<UrlDesc>, follow_internal_links: bool) -> WebSource {
     WebSource {
         follow_internal_links,

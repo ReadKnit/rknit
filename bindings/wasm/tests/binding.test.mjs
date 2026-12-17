@@ -1,8 +1,3 @@
-// Tests the WebAssembly binding from JavaScript using the purpose-built
-// handbook fixture (`fixtures/handbook`). A mock loader serves the fixture
-// pages the way a browser would. Run `scripts/build_wasm.sh` first, then
-// `node --test bindings/wasm/tests/*.test.mjs`.
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -29,14 +24,10 @@ const CHAPTERS = [
   'ch15-02-merging.html',
 ];
 
-/** Maps a URL to its fixture filename, matching `fixtures/test_sites.rs`. */
 const savedName = (url) => url.replace('://', '_').replace(/[.\-/]/g, '_');
 
-/** Creates an Error with a `code` property, matching loader error semantics. */
 const failure = (reason, code) => Object.assign(new Error(reason), { code });
 
-/** Returns a mock loader serving the handbook fixture pages and images.
- * URLs in `failing` fail with a transient error. */
 function savedHandbook(failing = new Set()) {
   const read = (url, name) => {
     if (failing.has(url)) {
@@ -54,7 +45,6 @@ function savedHandbook(failing = new Set()) {
   };
 }
 
-/** Returns a mock observer that records download and failure events. */
 function observer() {
   return {
     downloads: [],
@@ -345,7 +335,6 @@ test('pagesAgain resolves refetch URLs from a stored origin without downloading 
   assert.ok(!asked.some((address) => CHAPTERS.some((chapter) => address === HANDBOOK + chapter)), 'should not download chapter pages');
 });
 
-/** Unzips `bytes` and returns a map of archive path to UTF-8 file contents. */
 function unzipped(bytes) {
   const file = join(mkdtempSync(join(tmpdir(), 'readknit-plugin-')), 'export.zip');
   writeFileSync(file, bytes);
@@ -353,7 +342,6 @@ function unzipped(bytes) {
   return Object.fromEntries(names.map((name) => [name, execFileSync('unzip', ['-p', file, name], { encoding: 'utf8' })]));
 }
 
-/** Returns a test plugin that writes its approved asset download to a single file. */
 const wordsPlugin = (render = (document, capabilities, output) => {
   output.write('words.txt', capabilities.downloader('words').download());
 }) => ({
@@ -405,7 +393,6 @@ test('checkPluginMetadata validates metadata against the contract and reports vi
   assert.throws(() => checkPluginMetadata({ ...metadata, script: 'eval' }), /^Error: The plugin's metadata does not match the contract: unknown field `script`/);
 });
 
-/** Returns a plugin with `id` that writes `files`, each a `[path, text]` pair. */
 const writing = (id, files) => ({
   metadata: { id, name: id, description: 'Files', version: '1.0.0' },
   render: (document, capabilities, output) => files.forEach(([path, text]) => output.write(path, text)),

@@ -38,47 +38,52 @@ impl ReadKnit {
 
 #[tool_router]
 impl ReadKnit {
-    /// List all books in the library, newest first.
-    ///
-    /// Returns each book's `id`, `title`, `author`, `publisher`, `description`, `lang_code`,
-    /// `section_count`, `created_at` (Unix timestamp in seconds), `source`, `missing` items from
-    /// the last fetch, and `reserved` sites that declared AI or data-mining reservations.
-    /// Next, call `get_document` with a book's `id` to inspect its outline.
-    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(
+        description = "List all books in the library, newest first.\n\
+        Returns each book's `id`, `title`, `author`, `publisher`, `description`, `lang_code`,\n\
+        `section_count`, `created_at` (Unix timestamp in seconds), `source`, `missing` items from\n\
+        the last fetch, and `reserved` sites that declared AI or data-mining reservations.\n\
+        Next, call `get_document` with a book's `id` to inspect its outline.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn list_documents(&self) -> Answer {
         self.query(Query::ListDocuments).await
     }
 
-    /// Return a book's metadata (the same fields as `list_documents`) together with its nested
-    /// `sections` outline. Each section includes `title`, `source_url`, `display_order` (1-based
-    /// index in reading order), and nested `sections`. Section content is omitted; call
-    /// `read_section` with the book's `id` and a section's `display_order` to read it.
-    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(
+        description = "Return a book's metadata (the same fields as `list_documents`) together with its nested\n\
+        `sections` outline. Each section includes `title`, `source_url`, `display_order` (1-based\n\
+        index in reading order), and nested `sections`. Section content is omitted; call\n\
+        `read_section` with the book's `id` and a section's `display_order` to read it.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn get_document(&self, Parameters(book): Parameters<Book>) -> Answer {
         self.query(Query::GetDocument(book)).await
     }
 
-    /// Read a single section of a book as Markdown, headed by its title. Code blocks, tables, and
-    /// formulas (as TeX when available) are preserved; links keep their original URLs, downloaded
-    /// images reference their stored asset paths, and undownloaded images keep their remote URLs.
-    ///
-    /// Pass the book's `id` and the section's 1-based `display_order` from `get_document`. Nested
-    /// subsections are not included—read each subsection by its own `display_order`. A page that
-    /// could not be fetched appears as an empty section (see `missing`).
-    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(
+        description = "Read a single section of a book as Markdown, headed by its title. Code blocks, tables, and\n\
+        formulas (as TeX when available) are preserved; links keep their original URLs, downloaded\n\
+        images reference their stored asset paths, and undownloaded images keep their remote URLs.\n\
+        Pass the book's `id` and the section's 1-based `display_order` from `get_document`. Nested\n\
+        subsections are not included—read each subsection by its own `display_order`. A page that\n\
+        could not be fetched appears as an empty section (see `missing`).",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn read_section(&self, Parameters(request): Parameters<SectionOfBook>) -> Answer {
         self.query(Query::ReadSection(request)).await
     }
 
-    /// Search across all books in the library for sections containing every word in `query`.
-    /// Matching is case- and accent-insensitive substring search ("torch" matches "PyTorch");
-    /// words shorter than three characters are ignored.
-    ///
-    /// Returns up to `limit` hits (default 20), prioritizing title matches over body-only matches
-    /// and ordering by earliest match position. Each hit includes `document_id`, `document_title`,
-    /// `display_order`, `title`, and `excerpt` (segments with `text` and `matched` flags). Call
-    /// `read_section` with `document_id` and `display_order` to read a matching section in full.
-    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(
+        description = "Search across all books in the library for sections containing every word in `query`.\n\
+        Matching is case- and accent-insensitive substring search (\"torch\" matches \"PyTorch\");\n\
+        words shorter than three characters are ignored.\n\
+        Returns up to `limit` hits (default 20), prioritizing title matches over body-only matches\n\
+        and ordering by earliest match position. Each hit includes `document_id`, `document_title`,\n\
+        `display_order`, `title`, and `excerpt` (segments with `text` and `matched` flags). Call\n\
+        `read_section` with `document_id` and `display_order` to read a matching section in full.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn search(&self, Parameters(request): Parameters<Search>) -> Answer {
         self.query(Query::Search(request)).await
     }

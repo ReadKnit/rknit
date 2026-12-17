@@ -1,5 +1,3 @@
-//! Native messaging bridge between a running browser profile and local MCP clients.
-
 mod install;
 #[cfg(unix)]
 mod wire;

@@ -1,7 +1,3 @@
-//! Chrome sends all tabs' events and command replies over one pipe. Route
-//! replies by command ID, and navigation events by the attached session ID.
-//! Only writing a message needs exclusive access, never the wait for a page.
-
 use rknit_core::contract::{Error, ErrorCode, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -56,8 +52,6 @@ fn closed() -> Error {
     Error::new("Chrome closed the DevTools pipe")
 }
 
-/// A lost tab can be retried by the engine in a fresh tab. A server
-/// refusal or a verification challenge follows the HTTP policy instead.
 pub(super) fn lost_tab() -> Error {
     Error::with_details(
         "Chrome closed the tab while loading the page".into(),
@@ -130,7 +124,6 @@ impl Pipe {
         Ok(answer["result"].take())
     }
 
-    /// Subscribe before navigating. Events may arrive before the navigate reply.
     pub(super) fn watch<T>(&self, session: &str, read: impl FnOnce(Receiver<Value>) -> Result<T>) -> Result<T> {
         let (tx, rx) = channel();
         {

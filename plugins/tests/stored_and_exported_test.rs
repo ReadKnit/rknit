@@ -1,6 +1,3 @@
-//! Stores books fetched from the test sites in a library and exports them from it. A stored
-//! document must render the same as the document that was read.
-
 mod common;
 #[path = "../../fixtures/test_sites.rs"]
 #[allow(dead_code)]
@@ -43,7 +40,6 @@ fn downloader(site: &'static str) -> Arc<DownloaderFromLocalCache> {
     })
 }
 
-/// Returns a web source for the pages of a test site.
 fn web(site: &'static str, urls: Vec<UrlDesc>, follow_internal_links: bool) -> WebSource {
     WebSource {
         follow_internal_links,
@@ -61,7 +57,6 @@ fn epub(css: &str) -> Epub {
     }
 }
 
-/// Returns every file under `folder` with its bytes, keyed by its path relative to the folder.
 fn files_of(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     walkdir::WalkDir::new(folder)
         .into_iter()

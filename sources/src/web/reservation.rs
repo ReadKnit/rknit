@@ -1,9 +1,3 @@
-//! Detects site-level opt-outs from AI training and text and data mining via
-//! `robots.txt` (`Content-Signal`) and `/.well-known/tdmrep.json`
-//! (`tdm-reservation: 1`). Checked after fetching a document's pages and stored
-//! in `Document::reserved` so clients can notify the user before AI or
-//! embedding export. Reservations are informational and never block content.
-
 use super::robots::Robots;
 use super::{Downloader, UrlDesc};
 use rknit_api::ir::Reservation;
@@ -11,7 +5,6 @@ use url::Url;
 
 const FILES: [&str; 2] = ["robots.txt", "tdmrep.json"];
 
-/// Collects the sites of `urls` and of their nested pages, each once, in order.
 fn sites(urls: &[UrlDesc], into: &mut Vec<Url>) {
     for url_desc in urls {
         if let Ok(site) = Url::parse(&url_desc.url).and_then(|url| url.join("/")) {
@@ -23,7 +16,6 @@ fn sites(urls: &[UrlDesc], into: &mut Vec<Url>) {
     }
 }
 
-/// Returns the location of each file that may contain a reservation, for the sites of `urls`.
 fn addresses(urls: &[UrlDesc]) -> Vec<(Url, [String; 2])> {
     let mut found = vec![];
     sites(urls, &mut found);
@@ -37,7 +29,6 @@ fn addresses(urls: &[UrlDesc]) -> Vec<(Url, [String; 2])> {
         .collect()
 }
 
-/// Returns whether the `tdmrep.json` with this `text` reserves any part of its site.
 fn reserved_in_policy(text: &str) -> bool {
     serde_json::from_str::<Vec<serde_json::Value>>(text).is_ok_and(|entries| {
         entries
@@ -46,8 +37,6 @@ fn reserved_in_policy(text: &str) -> bool {
     })
 }
 
-/// Returns the sites of `urls` that reserve their pages, each with the
-/// file that states it. A file that a site does not have states nothing.
 pub(crate) fn reservations(urls: &[UrlDesc], downloader: &dyn Downloader) -> Vec<Reservation> {
     addresses(urls)
         .into_iter()

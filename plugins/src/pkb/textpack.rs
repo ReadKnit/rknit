@@ -1,10 +1,3 @@
-//! TextBundle v2 `.textpack` exporter (`TextPack`) for Bear, Ulysses, Craft,
-//! Marked 2, Zettlr, and iA Writer.
-//!
-//! Writes a single zipped `.textpack` archive containing `info.json`,
-//! `text.md` (the full book with TOC and localized internal `#` links), and
-//! `assets/<file>` for every downloaded image.
-
 use crate::markdown::{escape_text, link_destination, Markdown};
 use rknit_api::contract::ZipArchive;
 use rknit_api::contract::{
@@ -16,7 +9,6 @@ use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, Re
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
-/// Renders a `Document` as a single TextBundle v2 `.textpack` zip file.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TextPack;
 

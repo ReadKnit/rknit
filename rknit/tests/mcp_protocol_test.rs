@@ -1,24 +1,17 @@
-//! Tests of the built `rknit mcp`. The tests talk to it the way a client
-//! does: JSON-RPC messages, one per line, on its standard input and output,
-//! over a library in a temporary folder. Nothing here uses the network.
-
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use tempfile::TempDir;
 
-/// The server as a child process, after the protocol has started.
 struct Client {
     server: Child,
     to_server: ChildStdin,
     from_server: BufReader<ChildStdout>,
     asked: i64,
-    /// Keeps the library until the server exits.
     _folder: TempDir,
 }
 
 impl Client {
-    /// Starts the server on a new library and initializes the protocol.
     fn start() -> Client {
         let folder = TempDir::new().unwrap();
         rknit_core::Library::open(folder.path().join("library.sqlite").to_str().unwrap()).unwrap();
@@ -57,8 +50,6 @@ impl Client {
         self.to_server.flush().unwrap();
     }
 
-    /// Sends the request `method` and returns the result. Every line the
-    /// server writes must be a protocol message.
     fn ask(&mut self, method: &str, params: Value) -> Value {
         self.asked += 1;
         self.send(json!({ "jsonrpc": "2.0", "id": self.asked, "method": method, "params": params }));

@@ -1,6 +1,3 @@
-//! CLI integration tests: parses real command lines and executes them against
-//! temporary SQLite libraries backed by the local handbook fixture.
-
 #[path = "../../fixtures/test_sites.rs"]
 #[allow(dead_code)]
 mod test_sites;
@@ -15,7 +12,6 @@ use std::time::Duration;
 use tempfile::TempDir;
 use test_sites::*;
 
-/// The handbook's contents page, which the fixture includes with its chapters.
 const CONTENTS: &str = "https://handbook.example/book/toc.html";
 
 fn saved_book() -> DownloaderFromLocalCache {
@@ -25,13 +21,10 @@ fn saved_book() -> DownloaderFromLocalCache {
     }
 }
 
-/// Returns the URL of a page of the handbook.
 fn handbook(page: &str) -> String {
     format!("{}{}", HANDBOOK_URL, page)
 }
 
-/// Serves the handbook with one page that fails with `code` while `fails`
-/// is set.
 struct OnePageFails {
     page: String,
     code: ErrorCode,
@@ -65,7 +58,6 @@ impl Downloader for OnePageFails {
     }
 }
 
-/// Temporary directory holding an isolated test library.
 struct Shelf(TempDir);
 
 impl Shelf {
@@ -73,7 +65,6 @@ impl Shelf {
         Shelf(TempDir::new().unwrap())
     }
 
-    /// Returns the path of a file inside this temporary directory.
     fn file(&self, name: &str) -> String {
         self.0.path().join(name).to_str().unwrap().to_string()
     }
@@ -82,13 +73,10 @@ impl Shelf {
         Library::open(&self.file("library.sqlite")).unwrap()
     }
 
-    /// Runs `rknit` with `arguments` against this library using the local
-    /// handbook fixture and returns captured stdout.
     fn rknit(&self, arguments: &[&str]) -> Result<String> {
         self.readknit_through(Arc::new(saved_book()), arguments)
     }
 
-    /// Runs `rknit` with `arguments` using a custom `downloader`.
     fn readknit_through(&self, downloader: Arc<dyn Downloader>, arguments: &[&str]) -> Result<String> {
         let library = self.file("library.sqlite");
         let command_line = ["readknit", "--library", library.as_str()]
@@ -100,8 +88,6 @@ impl Shelf {
         Ok(String::from_utf8(out).unwrap())
     }
 
-    /// Fetches the 8 chapters included in the handbook fixture from its table
-    /// of contents, preserving hierarchy and excluding fixture-omitted pages.
     fn fetch_the_book(&self, flags: &[&str]) -> i64 {
         let not_kept: Vec<String> = not_kept()
             .into_iter()
@@ -115,9 +101,6 @@ impl Shelf {
     }
 }
 
-/// Returns TOC URLs not saved in the handbook fixture, in TOC order. Tests
-/// exclude these pages (just as a user would uncheck them) so fetches don't
-/// keep placeholder sections for unsaved chapters.
 fn not_kept() -> Vec<String> {
     fn addresses(urls: &[UrlDesc], into: &mut Vec<String>) {
         for url in urls {
@@ -136,7 +119,6 @@ fn not_kept() -> Vec<String> {
     listed.into_iter().filter(|page| !kept.contains(page)).collect()
 }
 
-/// Returns the URL each section was read from, in reading order.
 fn sources(sections: &[OutlineSection]) -> Vec<String> {
     sections
         .iter()
@@ -608,7 +590,6 @@ fn a_strict_fetch_stops_at_the_first_failure_and_stores_nothing() {
     assert!(shelf.library().documents().unwrap().is_empty());
 }
 
-/// Returns the entries of the .zip file at `path`.
 fn zip_entries(path: &str) -> HashSet<String> {
     let archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
     archive.file_names().map(String::from).collect()

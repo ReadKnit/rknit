@@ -1,16 +1,4 @@
 #!/bin/bash
-# Generates THIRD-PARTY-LICENSES.md for a compiled binding binary (rknit-wasm
-# or rknit-ffi), grouping its non-dev third-party dependencies for the target
-# triple under their license texts. Fails if any crate uses a license not
-# allowed by bindings/about.toml.
-#
-# Requires cargo-about (`cargo install cargo-about`).
-#
-# Usage:
-#   bindings/third_party.sh <binding_dir> <target_triple> <output_path>
-#
-# Example:
-#   bindings/third_party.sh bindings/wasm wasm32-unknown-unknown dist/THIRD-PARTY-LICENSES.md
 set -euo pipefail
 
 if [ $# -ne 3 ]; then

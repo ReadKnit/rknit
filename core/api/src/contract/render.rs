@@ -1,26 +1,14 @@
-//! Output abstractions (`Output`, `Disk`, `Memory`) and shared naming and
-//! date-formatting helpers used by renderers.
-
 use crate::contract::{Error, Result};
 use crate::ir::Section;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// Output sink where a renderer writes generated files.
 pub trait Output {
-    /// Writes `content` to `path` relative to the output root (using `/`
-    /// separators). An empty `path` writes directly to the output target for
-    /// single-file exports.
     fn write(&mut self, path: &str, content: &[u8]) -> Result<()>;
-    /// Returns the output root path (reported directly by [`Rendering::at`]),
-    /// or an empty string for in-memory outputs.
     fn location(&self) -> String;
 }
 
-/// Validates that `path` stays strictly inside an output directory: forward-slash
-/// segments only, with no empty, `.`, or `..` segments and no `\` characters
-/// (which some unzip tools treat as path separators).
 pub(crate) fn inside(path: &str) -> Result<()> {
     let names = |part: &str| !matches!(part, "" | "." | "..");
     if path.contains('\\') || !path.split('/').all(names) {
@@ -32,14 +20,11 @@ pub(crate) fn inside(path: &str) -> Result<()> {
     Ok(())
 }
 
-/// An output that writes files to disk, in the folder at `path`. It creates
-/// the folders the files need. The empty path is the file at `path` itself.
 pub struct Disk {
     pub path: PathBuf,
 }
 
 impl Disk {
-    /// Creates an output for the folder, or the single file, at `path`.
     pub fn at(path: impl Into<PathBuf>) -> Disk {
         Disk { path: path.into() }
     }
@@ -64,10 +49,8 @@ impl Output for Disk {
     }
 }
 
-/// An output that keeps files in memory, by path.
 #[derive(Debug, Default)]
 pub struct Memory {
-    /// The written files, by path
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -85,16 +68,12 @@ impl Output for Memory {
     }
 }
 
-/// The locations where a renderer stored its files: zero or more paths, as
-/// its output names them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rendering {
     pub paths: Vec<String>,
 }
 
 impl Rendering {
-    /// Returns a rendering stored at the location of `output`. It has no
-    /// paths for an output that has no location (`Memory`).
     pub fn at(output: &dyn Output) -> Rendering {
         let location = output.location();
         Rendering {
@@ -103,15 +82,9 @@ impl Rendering {
     }
 }
 
-/// Parsed publication date of a section's source page, formatted for
-/// attribution lines.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Published {
-    /// Human-readable date ("2 September 2019" for ISO 8601 inputs, or the
-    /// raw date string otherwise).
     pub text: String,
-    /// ISO 8601 calendar date (`YYYY-MM-DD`) when the source provided an
-    /// ISO 8601 timestamp or date.
     pub date: Option<String>,
 }
 
@@ -130,8 +103,6 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// Parses the publication date from `section.attribution.published`, returning
-/// `None` if absent or blank.
 pub fn published(section: &Section) -> Option<Published> {
     let stated = section.attribution.published.trim();
     if stated.is_empty() {
@@ -163,8 +134,6 @@ pub fn published(section: &Section) -> Option<Published> {
     })
 }
 
-/// Returns a book's title as a file name without the extension. A
-/// single-file format uses it to name its file.
 pub fn safe_export_stem(title: &str) -> String {
     let mut cleaned = String::new();
     let mut last_space = false;
@@ -195,7 +164,6 @@ pub fn safe_export_stem(title: &str) -> String {
     }
 }
 
-/// Returns a file-name-safe form of a section title.
 pub fn slug(title: &str) -> String {
     let mut slug = String::new();
     for c in title.chars() {
@@ -216,7 +184,6 @@ pub fn slug(title: &str) -> String {
     }
 }
 
-/// Returns the host a section was read from, used to credit it.
 pub fn source_host(section: &Section) -> Option<String> {
     url::Url::parse(section.attribution.source.as_str())
         .ok()

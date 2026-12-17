@@ -1,23 +1,14 @@
-//! IR to XHTML renderer. Produces well-formed XHTML compatible with both EPUB
-//! readers and standard HTML browsers.
-
 mod standalone;
 
 pub use standalone::StandaloneHtml;
 
 use rknit_api::ir::*;
 
-/// Callbacks that resolve link and image targets relative to the HTML file
-/// being written.
 pub struct Html<'a> {
-    /// Resolves a link target to its `href` attribute value.
     pub href: &'a dyn Fn(&str) -> String,
-    /// Resolves an image source to its `src` attribute value, or returns `None`
-    /// to render the image as a plain link instead.
     pub image_src: &'a dyn Fn(&ImageSource) -> Option<String>,
 }
 
-/// Returns each image source unchanged (its asset path or remote URL).
 pub fn image_src_as_is(source: &ImageSource) -> Option<String> {
     Some(match source {
         ImageSource::Asset { path } => path.clone(),
@@ -25,7 +16,6 @@ pub fn image_src_as_is(source: &ImageSource) -> Option<String> {
     })
 }
 
-/// Appends `text` escaped for XML, without the characters that XML does not allow at all.
 pub fn push_escaped(text: &str, in_attribute: bool, out: &mut String) {
     for c in text.chars() {
         match c {
@@ -40,7 +30,6 @@ pub fn push_escaped(text: &str, in_attribute: bool, out: &mut String) {
     }
 }
 
-/// Returns `text` escaped for XML, as `push_escaped` appends it.
 pub fn escaped(text: &str, in_attribute: bool) -> String {
     let mut out = String::with_capacity(text.len());
     push_escaped(text, in_attribute, &mut out);
@@ -55,8 +44,6 @@ fn attribute(name: &str, value: &str, out: &mut String) {
     out.push('"');
 }
 
-/// Appends an empty element with `id` to mark a position that no surrounding element can carry as
-/// its own `id`.
 fn anchor_marker(element: &str, id: &str, out: &mut String) {
     out.push('<');
     out.push_str(element);
@@ -90,8 +77,6 @@ impl Html<'_> {
         }
     }
 
-    /// Opens `element` for `block`, with the block's `id`. The block's anchors are written as
-    /// markers immediately before it.
     fn open(&self, element: &str, block: &Block, out: &mut String) {
         for id in &block.anchors {
             anchor_marker("div", id, out);
@@ -195,8 +180,6 @@ impl Html<'_> {
         }
     }
 
-    /// Writes an item's leading paragraph as the item's own text, so that the list is as tight as
-    /// on the source page.
     fn item(&self, item: &[Block], out: &mut String) {
         let rest = match item.first() {
             Some(Block {

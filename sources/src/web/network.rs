@@ -1,15 +1,9 @@
-//! The network operations `DefaultDownloader` uses: download a page's text,
-//! download a file's bytes, and check whether a URL is a web page. An error
-//! states whether a retry may help.
-
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::header::CONTENT_TYPE;
 use rknit_api::contract::{Error, ErrorCode, Result};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
-/// Returns the client every request goes through. It sends a user agent
-/// that identifies it, which some sites require before they respond.
 fn client() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -20,9 +14,6 @@ fn client() -> &'static Client {
     })
 }
 
-/// Returns the error code for a request that could not be sent or answered.
-/// A timeout, a refused or lost connection, and a name that did not resolve
-/// are transient. A malformed URL is not.
 fn sending_error_code(error: &reqwest::Error) -> ErrorCode {
     if error.is_builder() {
         ErrorCode::Unspecified
@@ -31,9 +22,6 @@ fn sending_error_code(error: &reqwest::Error) -> ErrorCode {
     }
 }
 
-/// Returns how long a `Retry-After` header asks to wait: a number of
-/// seconds, or the time from now until a date
-/// (`Wed, 21 Oct 2015 07:28:00 GMT`).
 fn retry_after(header: &str) -> Option<Duration> {
     let header = header.trim();
     if let Ok(seconds) = header.parse::<u64>() {
@@ -43,10 +31,6 @@ fn retry_after(header: &str) -> Option<Duration> {
     Some(at.duration_since(SystemTime::now()).unwrap_or_default())
 }
 
-/// Sends `request` and returns the server's response when it is a success.
-/// The error messages name the operation on `url`: `on_status` when the server
-/// responds with a non-success status, `unanswered` when the request could not
-/// be sent or answered.
 fn send(request: RequestBuilder, url: &str, on_status: &str, unanswered: &str) -> Result<Response> {
     let response = request.send().map_err(|e| {
         Error::with_details(
@@ -60,9 +44,6 @@ fn send(request: RequestBuilder, url: &str, on_status: &str, unanswered: &str) -
     Ok(response)
 }
 
-/// Apply the same status and retry policy to direct requests and browser
-/// navigations. A verification page can use 429 or even a successful status.
-/// A normal 429 without a challenge marker still gets the usual backoff.
 pub fn check_http_response<'a>(
     status: u16,
     operation: &str,
@@ -90,8 +71,6 @@ pub fn check_http_response<'a>(
     Err(error)
 }
 
-/// Returns the error for a download of `url` that stopped partway because
-/// the connection failed. A retry may succeed.
 fn cut_short(url: &str, error: reqwest::Error) -> Error {
     Error::with_details(
         format!("Error while reading response from {}: {}", url, error),
@@ -99,7 +78,6 @@ fn cut_short(url: &str, error: reqwest::Error) -> Error {
     )
 }
 
-/// Returns the bytes at `url`.
 pub fn download_url_content(url: &str) -> Result<Vec<u8>> {
     let mut response = send(client().get(url), url, "getting content of", "downloading content of")?;
     let mut content: Vec<u8> = vec![];
@@ -107,7 +85,6 @@ pub fn download_url_content(url: &str) -> Result<Vec<u8>> {
     Ok(content)
 }
 
-/// Returns the decoded page text and the final URL after redirects.
 pub fn download_page(url: &str) -> Result<(String, String)> {
     let response = send(client().get(url), url, "getting content of", "downloading content of")?;
     let address = response.url().to_string();
@@ -115,8 +92,6 @@ pub fn download_page(url: &str) -> Result<(String, String)> {
     Ok((html, address))
 }
 
-/// Check the same response we read. A separate HEAD can be rejected by
-/// sites that serve GET, and costs an extra request for every chapter.
 pub fn download_html(url: &str) -> Result<String> {
     let response = send(client().get(url), url, "getting content of", "downloading content of")?;
     if !is_html(&response) {
@@ -125,8 +100,6 @@ pub fn download_html(url: &str) -> Result<String> {
     response.text().map_err(|e| cut_short(url, e))
 }
 
-/// Returns whether `url` is a web page, based on the content type its
-/// server returns for a HEAD request, after following redirects.
 pub fn is_html_url(url: &str) -> Result<bool> {
     let asked = "checking the content type of";
     let response = send(client().head(url), url, asked, asked)?;

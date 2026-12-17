@@ -1,30 +1,21 @@
-//! Extracts readable article content via `readable-rs` and strips the page's
-//! duplicate title heading (since renderers emit the section title themselves).
-
 use super::dom::{normalize_text, parse_html_document, NodeExt, NodeRef};
 use super::math::with_formulas_as_mathml;
 use super::UrlDesc;
 use kuchikikiki::iter::NodeIterator;
 use readable_rs::ExtractOptions;
 
-/// Extracted readable content and metadata for a single page.
 #[derive(Debug, Default, Clone)]
 pub struct Page {
-    /// Text of the page's `<title>` element (often includes the site name);
-    /// empty if absent.
     pub name: String,
     pub title: String,
     pub by_line: String,
     pub site: String,
     pub published: String,
-    /// Excerpt from page metadata, or the first paragraph if none is provided.
     pub description: String,
     pub language: String,
     pub content: Option<NodeRef>,
 }
 
-/// Extracts readable content from `html` for `url_desc`. A non-empty
-/// user-provided title in `url_desc` takes precedence over the page's title.
 pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
     let html = with_formulas_as_mathml(html);
     let html = html.as_ref();
@@ -78,8 +69,6 @@ pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
     }
 }
 
-/// Returns the element that contains the content in `document`, which is
-/// readable-rs's content parsed again: its body.
 fn content_root(document: NodeRef) -> NodeRef {
     document
         .select_first("body")
@@ -87,11 +76,6 @@ fn content_root(document: NodeRef) -> NodeRef {
         .unwrap_or(document)
 }
 
-/// Returns the page's main content within `taken`, when readability
-/// extracted more than that. If the page marks its main content (`<main>`,
-/// `role="main"`) exactly once, and that element contains most of the
-/// extracted text, the content around it is dropped (a help box hidden by
-/// the stylesheet, a menu).
 fn main_content(taken: &NodeRef) -> NodeRef {
     let mains: Vec<NodeRef> = taken
         .select("main, [role=main]")
@@ -108,8 +92,6 @@ fn main_content(taken: &NodeRef) -> NodeRef {
     }
 }
 
-/// Reduces a title to the form in which two spellings of it compare equal:
-/// its letters and digits, in lower case.
 fn title_key(title: &str) -> String {
     title
         .chars()
@@ -118,9 +100,6 @@ fn title_key(title: &str) -> String {
         .collect()
 }
 
-/// Returns whether `heading` has the same text as `title`. A table of
-/// contents often numbers its entries ("4.1. What is Ownership?"), so a
-/// title may have a number that the heading does not.
 fn repeats_title(heading: &str, title: &str) -> bool {
     let heading_key = title_key(heading);
     if heading_key.is_empty() {
@@ -130,10 +109,6 @@ fn repeats_title(heading: &str, title: &str) -> bool {
     heading_key == title_key(title) || heading_key == title_key(unnumbered)
 }
 
-/// Removes the page's own title heading from the content: the first
-/// top-level heading that matches one of `titles`. A sub-section with the
-/// same name as the page is kept. An `id` on the heading is kept at the same
-/// position, so links to it still resolve.
 fn remove_title_heading(content: &NodeRef, titles: &[&str]) {
     let headings = content
         .select("h1, h2, h3, h4, h5, h6")
@@ -157,10 +132,6 @@ fn remove_title_heading(content: &NodeRef, titles: &[&str]) {
     heading.detach();
 }
 
-/// Readability itself removes a heading that repeats the page's title.
-/// When the page's title heading had an `id` that the content no longer
-/// contains, the `id` is restored at the top of the content, so links to it
-/// still point there.
 fn keep_title_anchor(content: &NodeRef, page: &NodeRef, titles: &[&str]) {
     let id = page.select("h1[id], h2[id]").unwrap().find_map(|heading| {
         let text = heading.as_node().text_contents();
@@ -182,7 +153,6 @@ fn keep_title_anchor(content: &NodeRef, page: &NodeRef, titles: &[&str]) {
     }
 }
 
-/// Creates an empty element with `id` that only marks a position.
 fn anchor(id: String) -> NodeRef {
     let anchor = parse_html_document(r#"<div id=""></div>"#)
         .select_first("div")
@@ -194,8 +164,6 @@ fn anchor(id: String) -> NodeRef {
     anchor
 }
 
-/// Returns the byline without the "By" that pages put before the name.
-/// Exporters add their own.
 fn author_name(by_line: &str) -> String {
     match by_line.get(..3) {
         Some(prefix) if prefix.eq_ignore_ascii_case("by ") => by_line[3..].trim_start().to_string(),
@@ -207,7 +175,6 @@ fn author_name(by_line: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Returns the markup inside `node`, without its own tags.
     fn inner_html(node: &NodeRef) -> String {
         node.children().map(|child| child.to_string()).collect()
     }

@@ -1,10 +1,3 @@
-//! Obsidian and Foam vault exporter (`ObsidianVault`).
-//!
-//! Writes `_Index.md` (Map of Content) plus one `.md` note per section and
-//! `Images/*`, using YAML frontmatter, `[[Note#Heading|Alias]]` /
-//! `[[Note#^block-id|Alias]]` wikilinks (with `^block-id` markers instead of
-//! raw HTML `<a id>` tags), and `![[Images/...|alt]]` asset embeds.
-
 use crate::markdown::{code_span, escape_line_start, escape_text, fence, link_destination};
 use rknit_api::contract::{inlines_text, missing_page, sections_in_order, visit_inlines, Links, Rendering, Result};
 use rknit_api::ir::{
@@ -16,7 +9,6 @@ use std::collections::{HashMap, HashSet};
 const INDEX_STEM: &str = "_Index";
 const INDEX_FILE: &str = "_Index.md";
 
-/// Renders a `Document` as an Obsidian / Foam vault folder.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ObsidianVault;
 
@@ -42,8 +34,6 @@ pub(crate) fn yaml_quote(value: &str) -> String {
     out
 }
 
-/// Vault-safe note title: keeps spaces, letters, and numbers while replacing
-/// characters forbidden in filenames or wikilinks.
 pub(crate) fn safe_note_title(raw: &str, fallback: &str) -> String {
     let mut cleaned = String::new();
     let mut last_space = false;
@@ -99,8 +89,6 @@ fn clean_block_id(id: &str) -> String {
     }
 }
 
-/// Collects every anchor inside `blocks`, mapping heading anchors to their
-/// Obsidian `#Heading Text` target and other anchors to `^block-id`.
 fn index_section_anchors(blocks: &[Block], into: &mut HashMap<String, AnchorTarget>) {
     for block in blocks {
         match &block.kind {
@@ -521,8 +509,6 @@ impl ObsidianWriter<'_> {
 }
 
 impl ObsidianVault {
-    /// Returns a note's YAML frontmatter: each field that has a value, including the fields in
-    /// `credits`, then its tags.
     fn frontmatter(
         title: &str,
         book_title: &str,

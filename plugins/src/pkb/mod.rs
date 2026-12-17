@@ -1,5 +1,3 @@
-//! Personal Knowledge Base (PKB) and Cloud Doc import renderers.
-
 mod logseq;
 mod notion;
 mod obsidian;

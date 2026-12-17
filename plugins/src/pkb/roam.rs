@@ -1,12 +1,3 @@
-//! Roam Research `.roam.json` graph exporter (`RoamJson`).
-//!
-//! Writes a single JSON array of Roam pages (`title`, `create-time`,
-//! `edit-time`, `children`), nesting blocks under headings (`heading: 1..=3`),
-//! representing tables with Roam's native `{{[[table]]}}` nested cell chain,
-//! using `$$tex$$` for math and `__italic__` for emphasis, and assigning
-//! deterministic 9-character `uid`s so cross-section `#anchor` links resolve
-//! directly to `((uid))` block references.
-
 use crate::markdown::fence;
 use crate::pkb::obsidian::safe_note_title;
 use rknit_api::contract::{
@@ -17,11 +8,9 @@ use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, Re
 use serde::Serialize;
 use std::collections::HashMap;
 
-/// Renders a `Document` as a Roam Research import `.json` file.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RoamJson;
 
-/// A page of the graph, in the form Roam's JSON import expects.
 #[derive(Debug, Clone, Serialize)]
 struct RoamPage {
     title: String,
@@ -32,7 +21,6 @@ struct RoamPage {
     children: Vec<RoamBlock>,
 }
 
-/// A block of a page, with the blocks nested under it.
 #[derive(Debug, Clone, Serialize)]
 struct RoamBlock {
     string: String,
@@ -49,7 +37,6 @@ struct RoamBlock {
 
 const UID_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// Deterministic 9-character Roam block `uid`.
 fn make_uid(doc_key: &str, scope: &str, key: &str) -> String {
     let mut h1: u64 = 0xcbf29ce484222325;
     let mut h2: u64 = 0x84222325cbf29ce4;
@@ -70,7 +57,6 @@ fn make_uid(doc_key: &str, scope: &str, key: &str) -> String {
     out
 }
 
-/// Converts a `rknit_api::ir::Date` to epoch milliseconds UTC (fallback: 2026-01-01).
 fn epoch_ms_of(date: Date) -> i64 {
     if date.year < 1970 || date.month == 0 || date.day == 0 {
         return 1_767_225_600_000;
@@ -85,10 +71,6 @@ fn epoch_ms_of(date: Date) -> i64 {
     days * 86_400_000
 }
 
-/// Precomputes the deterministic `uid` for every Roam block a section emits (in
-/// `build_tree` order) and maps each anchor to its target block `uid`. Because
-/// lists, blockquotes, and definition lists do not emit wrapper blocks of their
-/// own, their anchors attach to the first emitted block inside them.
 struct UidPlan<'a> {
     doc_key: &'a str,
     file_key: &'a str,
@@ -128,8 +110,6 @@ impl UidPlan<'_> {
         }
     }
 
-    /// Records a block that produces its own Roam block. The pending anchors and the anchors inside
-    /// it point to that block.
     fn written(&mut self, content: &[Block]) {
         let uid = make_uid(self.doc_key, self.file_key, &format!("blk-{}", self.uids.len()));
         let mut ids = std::mem::take(&mut self.pending);

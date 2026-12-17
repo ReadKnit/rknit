@@ -1,17 +1,3 @@
-//! AST-aware, structure-preserving chunking over `rknit_api::ir::Document`.
-//!
-//! Walks `Section` hierarchies and `Block` trees directly rather than
-//! flattening to raw text first:
-//! - Tracks full heading breadcrumbs (`Book > Chapter > Sub-section > H2 > H3`)
-//!   and never strands an orphan heading at the end of a chunk.
-//! - Keeps tables, code listings, list items, and definition pairs whole when
-//!   they fit `max_tokens`.
-//! - Repeats table captions and header rows across split table chunks,
-//!   preserves code language fences across split code blocks, and preserves
-//!   ordered list numbering across split lists.
-//! - Carries exact `source_url#anchor` citations, deterministic `chunk_id` and
-//!   `content_hash` fields, and referenced `ChunkImage` metadata (`src` + `alt`).
-
 use crate::chunks::tokenizer::Tokenizer;
 use crate::markdown::Markdown;
 use rknit_api::contract::{
@@ -22,20 +8,12 @@ use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, Re
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// Controls how a document is split and formatted into embedding chunks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChunkConfig {
-    /// Maximum tokens allowed in a chunk (`markdown` and `text` both stay
-    /// within this budget).
     pub max_tokens: usize,
-    /// Target trailing token overlap carried into the next chunk within the
-    /// same section (`0` disables overlap).
     pub overlap_tokens: usize,
-    /// Prepend the active `Book > Section > Heading` breadcrumb line to each
-    /// chunk's `markdown` and `text` (counted against `max_tokens`).
     pub prepend_heading_path: bool,
-    /// Include non-empty image `alt` descriptions inside each chunk's `text`.
     pub include_image_alt: bool,
 }
 
@@ -65,25 +43,17 @@ impl ChunkConfig {
     }
 }
 
-/// An image referenced inside a chunk, pairing its local asset path (or remote
-/// URL) with its `alt` description.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChunkImage {
     pub src: String,
     pub alt: String,
 }
 
-/// One retrieval-ready passage produced from an `ir::Document`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chunk {
-    /// Stable identifier within the document (`<doc_key>-s<section>-c<index>`).
     pub chunk_id: String,
-    /// 0-based index across the whole document.
     pub chunk_index: usize,
-    /// 0-based index within this section.
     pub section_chunk_index: usize,
-    /// 1-based position of the section among the document's sections in reading order
-    /// (`rknit_api::contract::sections_in_order`).
     pub display_order: u16,
     pub book_title: String,
     pub book_author: String,
@@ -92,30 +62,20 @@ pub struct Chunk {
     pub published: String,
     pub lang: String,
     pub source_url: String,
-    /// `source_url#anchor` when an anchor is active, else `source_url`.
     pub citation_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
-    /// Full ancestor breadcrumb: book title, section hierarchy, and active headings.
     pub heading_path: Vec<String>,
-    /// Deterministic 64-bit FNV-1a hex digest of `markdown` for diff-only re-embedding.
     pub content_hash: String,
-    /// Name of the `Tokenizer` used to size this chunk.
     pub tokenizer: String,
-    /// Token count of `markdown` according to `tokenizer`.
     pub token_count: usize,
-    /// Token count of `text` according to `tokenizer`.
     pub text_token_count: usize,
-    /// Clean GFM Markdown (code fences with language, `$tex$` math, tables, links).
     pub markdown: String,
-    /// Clean plain text (formulas as plain text, image `alt` descriptions when enabled).
     pub text: String,
-    /// Images appearing in this chunk, in reading order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ChunkImage>,
 }
 
-/// Renders a `Document` as a `.jsonl` stream of `Chunk` records.
 pub struct Chunks<'a> {
     pub config: ChunkConfig,
     pub tokenizer: &'a dyn Tokenizer,
@@ -161,7 +121,6 @@ impl RendererPlugin for Chunks<'_> {
     }
 }
 
-/// Splits `document` into `Chunk`s using `config` and `tokenizer`.
 pub fn chunk_document(document: &Document, config: &ChunkConfig, tokenizer: &dyn Tokenizer) -> Result<Vec<Chunk>> {
     config.validate()?;
     let doc_key = document_key(document);
@@ -226,7 +185,6 @@ fn walk_sections(
     }
 }
 
-/// An indivisible or pre-split content piece ready to be packed into chunks.
 #[derive(Clone, Debug)]
 struct Unit {
     markdown: String,
@@ -612,9 +570,6 @@ fn assemble_payload(prefix: &Option<String>, units: &[Unit]) -> (String, String)
     }
 }
 
-/// Computes the formatted breadcrumb header (`"Book > Chapter > Heading\n\n"`),
-/// capping its cost at `max_tokens / 3` so small `max_tokens` budgets still
-/// leave at least two-thirds of the chunk for actual content.
 fn formatted_header(heading_path: &[String], config: &ChunkConfig, tokenizer: &dyn Tokenizer) -> Option<String> {
     if !config.prepend_heading_path || heading_path.is_empty() {
         return None;
@@ -674,8 +629,6 @@ fn merge_two_units(first: &Unit, second: &Unit) -> Unit {
     }
 }
 
-/// Decomposes a single `Block` into `Unit`s that each fit within `budget` tokens,
-/// preserving tables, code fences, list numbering, definitions, quotes, and inline spans.
 fn decompose_block(
     block: &Block,
     heading_path: &[String],
@@ -1175,8 +1128,6 @@ fn decompose_quote(
     out
 }
 
-/// Splits an oversized inline sequence (`Paragraph` / `Heading`) while keeping
-/// inline formulas (`$tex$`), code spans, links, and images atomic whenever they fit.
 fn decompose_inlines(
     content: &[Inline],
     heading_path: &[String],
@@ -1318,7 +1269,6 @@ fn inline_atoms(content: &[Inline], include_image_alt: bool) -> Vec<InlineAtom> 
     atoms
 }
 
-/// Splits prose text into sentence-level spans (keeping trailing whitespace attached).
 fn split_sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut start = 0usize;
@@ -1354,8 +1304,6 @@ fn split_sentences(text: &str) -> Vec<String> {
     out
 }
 
-/// Final fallback guaranteeing `unit` fits `budget` tokens even for giant
-/// unpunctuated strings or single giant tokens.
 fn enforce_unit_budget(unit: Unit, budget: usize, tokenizer: &dyn Tokenizer) -> Vec<Unit> {
     let budget = budget.max(1);
     if unit_tokens(&unit, tokenizer) <= budget {
@@ -1448,7 +1396,6 @@ fn collect_inline_images(content: &[Inline], out: &mut Vec<ChunkImage>) {
     collect_images(&[Block::paragraph(content.to_vec())], out);
 }
 
-/// Adds the images of `blocks` to `out` in reading order, each once.
 fn collect_images(blocks: &[Block], out: &mut Vec<ChunkImage>) {
     visit_inlines(blocks, &mut |inline| {
         if let Inline::Image { source, alt } = inline {
@@ -1464,8 +1411,6 @@ fn collect_images(blocks: &[Block], out: &mut Vec<ChunkImage>) {
     });
 }
 
-/// Returns the plain text of `blocks` (`plain_text`). Each image is represented by its `alt`
-/// description, or omitted when `include_image_alt` is false.
 fn blocks_plain(blocks: &[Block], include_image_alt: bool) -> String {
     if include_image_alt {
         return plain_text(blocks);

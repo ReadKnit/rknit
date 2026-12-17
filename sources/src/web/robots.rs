@@ -1,28 +1,15 @@
-//! Parses and evaluates `robots.txt` rules. Pages explicitly chosen by a user
-//! are fetched as requested; automated discovery and background fetches honor
-//! `robots.txt` (`sitemap.xml` discovery, followed internal links, and watched-
-//! source checks). Missing or unreadable `robots.txt` files impose no rules.
-
 use super::Downloader;
 use url::Url;
 
-/// The user-agent name ReadKnit matches in a `robots.txt`.
 const NAME: &str = "readknit";
 
-/// The rules of the group that applies to ReadKnit: the group that names
-/// it, otherwise the group for every client (`*`).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Robots {
-    /// Each rule is a path pattern and whether it allows the path.
     rules: Vec<(String, bool)>,
-    /// Whether the group reserves the site's pages from AI training or
-    /// from being passed to a model (a `Content-Signal` with `ai-train=no`
-    /// or `ai-input=no`).
     reserved: bool,
 }
 
 impl Robots {
-    /// Parses the rules of the `robots.txt` with this `text`.
     pub fn parse(text: &str) -> Robots {
         let mut named: Option<Vec<(String, bool)>> = None;
         let mut any: Vec<(String, bool)> = vec![];
@@ -86,14 +73,10 @@ impl Robots {
         }
     }
 
-    /// Returns whether the site reserves its pages from AI uses.
     pub fn reserves_ai(&self) -> bool {
         self.reserved
     }
 
-    /// Returns the rules of the site of `page_url`, reading its `robots.txt`
-    /// through `downloader`. Returns no rules for a downloader whose client
-    /// does not honor robots.txt.
     pub fn of(page_url: &str, downloader: &dyn Downloader) -> Robots {
         if !downloader.courtesy().robots {
             return Robots::default();
@@ -106,9 +89,6 @@ impl Robots {
             .unwrap_or_default()
     }
 
-    /// Returns whether the page at `url` may be fetched. The longest rule
-    /// that matches its path decides. The page is allowed when an allow rule
-    /// and a disallow rule of the same length match, and when no rule matches.
     pub fn allows(&self, url: &str) -> bool {
         let Ok(url) = Url::parse(url) else {
             return true;
@@ -125,8 +105,6 @@ impl Robots {
     }
 }
 
-/// Returns whether `path` starts with `pattern`. `*` matches any
-/// characters, and `$` at the end of the pattern matches the end of the path.
 fn matches(pattern: &str, path: &str) -> bool {
     let (pattern, to_end) = match pattern.strip_suffix('$') {
         Some(pattern) => (pattern, true),

@@ -1,8 +1,3 @@
-//! Writes a document as one self-contained HTML file with inline CSS, a linked table of contents,
-//! every section in reading order with collision-free internal anchors, and every downloaded image
-//! embedded as a `data:` URI. The file opens or imports cleanly in Google Docs, Confluence, Word,
-//! or a browser.
-
 use crate::html::{push_escaped, Html};
 use rknit_api::contract::{
     encode_base64, missing_page, published, safe_export_stem, sections_in_order, source_host, visit_inlines_mut, Links,
@@ -23,8 +18,6 @@ section.chapter { margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid
 section.chapter:first-of-type { border-top: none; padding-top: 0; }\
 @media (prefers-color-scheme: dark) { nav.book-toc { background: #2b2b2b; } .book-meta, .chapter-credits { color: #bdbdc4; } }";
 
-/// Writes a `Document` as a single self-contained `.html` file with embedded
-/// `data:` images and localized intra-document links.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StandaloneHtml;
 
@@ -55,7 +48,6 @@ impl RendererPlugin for StandaloneHtml {
     }
 }
 
-/// Returns an asset as a `data:` URI, which a file can display without any accompanying file.
 fn data_uri(asset: &Asset) -> String {
     format!(
         "data:{};base64,{}",

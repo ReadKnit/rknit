@@ -1,6 +1,3 @@
-//! Retry and rate-limit policy for transient download failures, honoring
-//! `Retry-After` delays and stopping requests after repeated site refusals.
-
 use super::{Courtesy, Downloader};
 use rknit_api::contract::{Error, Result};
 use std::collections::HashMap;
@@ -9,18 +6,6 @@ use std::time::Duration;
 use url::Url;
 use web_time::Instant;
 
-/// Retry configuration for transient download failures.
-///
-/// Each download is attempted up to `attempts` times using exponential backoff
-/// starting at `first_wait` and doubling on each retry. When a server responds
-/// with `Retry-After`, all downloads to that site pause for the requested
-/// duration. If it exceeds `longest_wait`, skip the remaining requests to
-/// that origin for this fetch. After `refusals` consecutive refused
-/// downloads (HTTP 403, or HTTP 429 still failing after retries), `Retrying`
-/// stops sending further download requests to that site—remaining downloads
-/// fail immediately with `ErrorCode::Unspecified` (skipped requested pages are
-/// recorded in `document.missing`, while skipped images and linked pages
-/// require a refetch; post-fetch reservation checks run outside `Retrying`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Retries {
     pub attempts: u32,
@@ -40,40 +25,30 @@ impl Default for Retries {
     }
 }
 
-/// Waits `wait` before continuing.
 #[cfg(not(target_arch = "wasm32"))]
 fn pause(wait: Duration) {
     std::thread::sleep(wait);
 }
 
-/// Waits `wait` before continuing. A browser has no sleep, so this waits on
-/// an atomic that nothing changes. A worker may do that where
-/// `SharedArrayBuffer` exists (a cross-origin isolated page, or an
-/// extension's page that is).
 #[cfg(target_arch = "wasm32")]
 fn pause(wait: Duration) {
     let cell = js_sys::Int32Array::new(&js_sys::SharedArrayBuffer::new(4));
     let _ = js_sys::Atomics::wait_with_timeout(&cell, 0, 0, wait.as_millis() as f64);
 }
 
-/// Per-origin retry and refusal state tracked during a fetch.
 #[derive(Clone, Copy, Default)]
 struct Site {
-    /// Consecutive download refusals from this origin.
     refused: u32,
-    /// A delay that exceeded the fetch's wait budget stops this origin.
     excessive_wait: Option<Duration>,
     asked_again_at: Option<Instant>,
 }
 
-/// Extracts the origin string of `url` for per-site tracking and `hold` calls.
 fn site_of(url: &str) -> String {
     Url::parse(url)
         .map(|url| url.origin().ascii_serialization())
         .unwrap_or_default()
 }
 
-/// Downloader wrapper that retries transient failures for a single fetch.
 pub(crate) struct Retrying {
     pub(crate) inner: Arc<dyn Downloader>,
     pub(crate) retries: Retries,
@@ -94,7 +69,6 @@ impl Retrying {
         of(sites.entry(site.to_string()).or_default())
     }
 
-    /// Another worker may extend the pause or stop the origin while we sleep.
     fn wait_for(&self, site: &str, url: &str) -> Result<()> {
         loop {
             let state = self.site(site, |state| *state);
@@ -119,8 +93,6 @@ impl Retrying {
         }
     }
 
-    /// Pauses requests to `site` for `wait`, blocking worker threads and
-    /// notifying the underlying downloader to delay queued prefetches.
     fn hold(&self, site: &str, wait: Duration) {
         let until = Instant::now() + wait;
         let extended = self.site(site, |state| {
@@ -135,10 +107,6 @@ impl Retrying {
         }
     }
 
-    /// Executes `call` against `url`'s origin with backoff and retry handling.
-    /// When `downloads` is `false` (for example, `is_html_url` checks that may
-    /// not hit the network), a successful check does not reset the consecutive
-    /// refusal streak.
     fn attempt<T>(&self, url: &str, downloads: bool, call: impl Fn() -> Result<T>) -> Result<T> {
         let heeds = self.inner.courtesy().refusals;
         let site = site_of(url);
@@ -230,8 +198,6 @@ mod tests {
     use rknit_api::contract::ErrorCode;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    /// Fails with `failure` until it has been called `failures` times, and
-    /// records the holds it receives.
     struct Flaky {
         failures: u32,
         failure: Error,

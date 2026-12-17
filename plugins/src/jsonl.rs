@@ -1,13 +1,9 @@
-//! A document as a JSONL corpus: one record per section, in reading order.
-
 use crate::html::{image_src_as_is, Html};
 use rknit_api::contract::{plain_text, safe_export_stem, sections_in_order, Error, Rendering, Result};
 use rknit_api::ir::Document;
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
 use serde_json::json;
 
-/// Writes one line per section: {title, by_line, display_order, source_url,
-/// published, book_title, book_author, text, html}.
 pub struct Jsonl;
 
 impl RendererPlugin for Jsonl {
@@ -22,7 +18,6 @@ impl RendererPlugin for Jsonl {
         }
     }
 
-    /// Writes the `.jsonl` file, named after the book.
     fn render(
         &self,
         document: &Document,

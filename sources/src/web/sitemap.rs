@@ -1,17 +1,9 @@
-//! Extracts table-of-contents entries from links inside an HTML fragment,
-//! preserving the nesting structure of the markup and using link text as each
-//! entry's title.
-
 use super::dom::{absolute_links_to_follow, normalize_text, parse_html_document, NodeExt, NodeRef};
 use super::UrlDesc;
 use readable_rs::shared_utils::word_count;
 
-/// A link text longer than this contains more than a title (a whole card),
-/// so the title is left empty and the fetch reads it from the page itself.
 const MAX_TITLE_WORDS: usize = 10;
 
-/// Returns the title that a link's text gives the page it points to, or an
-/// empty string when the text is too long to be a title.
 pub(crate) fn link_title(text: &str) -> String {
     let title = normalize_text(text);
     if word_count(title.as_str()) > MAX_TITLE_WORDS {
@@ -20,18 +12,11 @@ pub(crate) fn link_title(text: &str) -> String {
     title
 }
 
-/// Returns the links under `node`, nested as its markup nests them.
 pub(crate) fn sitemap_from_node(node: &NodeRef) -> Vec<UrlDesc> {
     simplify_content_node(node);
     fetch_sitemap_from_node(node)
 }
 
-/// Unwraps each link under `node` from single-child wrapper elements at any
-/// depth (such as `div > div > p > a`) so the remaining DOM reflects intended
-/// nesting. List items (`<li>`) are kept intact so a link does not become a
-/// heading for subsequent items, and wrappers following an original sibling
-/// `<a>` are preserved so their contents stay nested under that link. A
-/// preceding link that was itself unwrapped does not act as a nesting parent.
 fn simplify_content_node(node: &NodeRef) {
     let links = node.select("a").unwrap().collect::<Vec<_>>();
     for link in links {
@@ -57,10 +42,6 @@ fn simplify_content_node(node: &NodeRef) {
     }
 }
 
-/// Extracts link entries under `node`. Direct child links are listed in order,
-/// with links from following sibling elements up to the next direct link
-/// nested as `sub_urls`. When `node` has no direct links, entries are
-/// collected recursively from its child elements.
 fn fetch_sitemap_from_node(node: &NodeRef) -> Vec<UrlDesc> {
     let mut urls: Vec<UrlDesc> = vec![];
     let children = node.element_children();
@@ -99,9 +80,6 @@ fn fetch_sitemap_from_node(node: &NodeRef) -> Vec<UrlDesc> {
     urls
 }
 
-/// Extracts nested links from the HTML fragment `container`, resolving
-/// relative URLs against `base_url` treated as a directory (appending a
-/// trailing `/` if absent).
 pub fn sitemap_from_html_str(container: &str, base_url: &str) -> Vec<UrlDesc> {
     let doc = parse_html_document(container);
     let base_url = if base_url.ends_with('/') {
@@ -117,7 +95,6 @@ pub fn sitemap_from_html_str(container: &str, base_url: &str) -> Vec<UrlDesc> {
 mod tests {
     use super::*;
 
-    /// Returns the expected entry for each `(path, title)`, with no sub-entries, on `site`.
     fn entries(site: &str, links: &[(&str, &str)]) -> Vec<UrlDesc> {
         links
             .iter()
@@ -129,7 +106,6 @@ mod tests {
             .collect()
     }
 
-    /// A numbered entry of an mdBook sidebar, as `<li><a href><strong>N.</strong> Title</a></li>`.
     fn entry(site: &str, path: &str, title: &str, sub_urls: Vec<UrlDesc>) -> UrlDesc {
         UrlDesc {
             url: format!("{}{}", site, path),

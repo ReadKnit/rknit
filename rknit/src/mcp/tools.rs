@@ -7,30 +7,29 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-/// Input identifying a book in the library.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Book {
-    /// Book ID returned by `list_documents`.
+    #[schemars(description = "Book ID returned by `list_documents`.")]
     pub id: i64,
 }
 
-/// Input for `read_section`.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct SectionOfBook {
-    /// Book ID.
+    #[schemars(description = "Book ID.")]
     pub id: i64,
-    /// 1-based section index (`display_order`) from `get_document`.
+    #[schemars(description = "1-based section index (`display_order`) from `get_document`.")]
     pub section: u16,
 }
 
-/// Input for `search`.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Search {
-    /// Space-separated search terms. A section matches when it contains every
-    /// term as a case- and accent-insensitive substring ("torch" matches
-    /// "PyTorch"). Terms shorter than three characters are ignored.
+    #[schemars(
+        description = "Space-separated search terms. A section matches when it contains every\n\
+        term as a case- and accent-insensitive substring (\"torch\" matches\n\
+        \"PyTorch\"). Terms shorter than three characters are ignored."
+    )]
     pub query: String,
-    /// Maximum number of matching sections to return (default: 20).
+    #[schemars(description = "Maximum number of matching sections to return (default: 20).")]
     pub limit: Option<u32>,
 }
 

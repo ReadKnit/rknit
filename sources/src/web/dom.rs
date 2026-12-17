@@ -1,20 +1,13 @@
-//! Internal HTML DOM wrapper. Output from `readable-rs` is serialized to HTML
-//! and re-parsed here so its parser types never leak beyond this module.
-
 use html5ever::{local_name, ns, QualName};
 use kuchikikiki::traits::TendrilSink;
 pub(crate) use kuchikikiki::NodeRef;
 use url::Url;
 
-/// Parses `html` as a document. An `<html>`, `<head>` and `<body>` are
-/// created where it has none.
 pub(crate) fn parse_html_document(html: &str) -> NodeRef {
     kuchikikiki::parse_html().one(html)
 }
 
-/// The operations the crate needs on an element.
 pub(crate) trait NodeExt {
-    /// The element's local name, or `None` for a node that is not an element.
     fn element_name(&self) -> Option<&str>;
     fn attr_value(&self, name: &str) -> Option<String>;
     fn element_children(&self) -> Vec<NodeRef>;
@@ -45,16 +38,10 @@ impl NodeExt for NodeRef {
     }
 }
 
-/// Normalizes whitespace: single spaces, none at the ends.
 pub(crate) fn normalize_text(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Resolves relative links under `node` against `base_url` while keeping
-/// fragment-only links (`#…`) relative. Strips non-navigable links (such as
-/// `javascript:` URLs and self-referencing anchors like `href="#x"` on an
-/// element with `id="x"`), preserving their inner text or wrapping them in a
-/// `<span>` with non-`href` attributes when an `id` or `name` is present.
 pub(crate) fn absolute_links_to_follow(node: &NodeRef, base_url: &str) {
     let links: Vec<NodeRef> = match node.select("a[href]") {
         Ok(links) => links.map(|link| link.as_node().clone()).collect(),
@@ -76,16 +63,12 @@ pub(crate) fn absolute_links_to_follow(node: &NodeRef, base_url: &str) {
     }
 }
 
-/// Returns `true` if `href` uses the `javascript:` scheme (case-insensitive).
 pub(crate) fn runs_a_script(href: &str) -> bool {
     href.trim_start()
         .get(..11)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("javascript:"))
 }
 
-/// Resolves `href` against `base_url` if relative, returning it unchanged if
-/// already absolute. Returns `None` for in-page fragments (`#…`) or an invalid
-/// `base_url`.
 fn absolute_address(href: &str, base_url: &str) -> Option<String> {
     if let Ok(address) = Url::parse(href) {
         return Some(address.into());
@@ -96,10 +79,6 @@ fn absolute_address(href: &str, base_url: &str) -> Option<String> {
     Url::parse(base_url).ok()?.join(href).ok().map(Into::into)
 }
 
-/// Unwraps `link`: replaces it with a plain text node when it holds only text
-/// and `keep_attributes` is `false`; otherwise replaces it with a `<span>`
-/// preserving its children (and non-`href` attributes when `keep_attributes`
-/// is `true`).
 fn take_link_out(link: &NodeRef, keep_attributes: bool) {
     let only_text = {
         let mut children = link.children();
@@ -134,9 +113,6 @@ fn take_link_out(link: &NodeRef, keep_attributes: bool) {
     link.detach();
 }
 
-/// Rewrites relative href/src attributes to absolute URLs using base_url/base_path.
-/// Every link stays in place, unlike readability's function of the same
-/// name, which also removes the `javascript:` links.
 pub(crate) fn replace_relative_urls_with_absolute(node: &NodeRef, base_url: &str, base_path: &str) {
     let base = match Url::parse(base_url) {
         Ok(url) => url,

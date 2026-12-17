@@ -1,20 +1,9 @@
-//! Formulas. A page renders a formula with a script (MathJax, KaTeX) or
-//! shows an image of it (Wikipedia). Next to the rendering it keeps a MathML
-//! copy for screen readers, or the TeX source. Readability would keep the
-//! rendering, which is not text, and drop the hidden copy. So before
-//! Readability runs, each formula is replaced by one `<math>` element: the
-//! page's own MathML, or MathML converted from its TeX, with the TeX in
-//! `alttext` (`with_formulas_as_mathml`). The reader then reads every
-//! `<math>` element as an IR formula (`formula`).
-
 use super::dom::{normalize_text, parse_html_document, NodeExt, NodeRef};
 use kuchikikiki::NodeData;
 use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 use rknit_api::ir::Inline;
 use std::borrow::Cow;
 
-/// Substrings present in pages with rendered or unrendered formulas, used to
-/// skip HTML parsing when none appear.
 const DRAWN: [&str; 5] = [
     "mjx-container",
     "katex",
@@ -23,10 +12,8 @@ const DRAWN: [&str; 5] = [
     "MathJax-Element-",
 ];
 
-/// Selects a whole rendered formula: from MathJax 3 and 4, KaTeX, Wikipedia, MathJax 2.
 const DRAWINGS: &str = r#"mjx-container, .katex, .mwe-math-element, [id^="MathJax-Element-"][id$="-Frame"]"#;
 
-/// Returns `html` with each rendered or unrendered formula replaced by a `<math>` element.
 pub(crate) fn with_formulas_as_mathml(html: &str) -> Cow<'_, str> {
     if !DRAWN.iter().any(|marker| html.contains(marker)) {
         return Cow::Borrowed(html);
@@ -66,8 +53,6 @@ fn in_document(node: &NodeRef) -> bool {
         .any(|ancestor| matches!(ancestor.data(), NodeData::Document(_)))
 }
 
-/// Returns the `<math>` element for `drawing`: the MathML it contains, or
-/// MathML converted from its TeX. Returns `None` when it contains neither.
 fn formula_of(page: &NodeRef, drawing: &NodeRef, tex: Option<&LatexToMathML>) -> Option<NodeRef> {
     let id = drawing.attr_value("id").unwrap_or_default();
     let script = id
@@ -124,8 +109,6 @@ fn has_class(node: &NodeRef, class: &str) -> bool {
         .is_some_and(|classes| classes.split_whitespace().any(|name| name == class))
 }
 
-/// Returns the `<math>` element for the TeX `source`. When the converter
-/// does not support the TeX, the element's text is the TeX itself.
 fn from_tex(source: &str, display: bool, tex: Option<&LatexToMathML>) -> NodeRef {
     let mode = if display {
         MathDisplay::Block
@@ -155,7 +138,6 @@ fn from_tex(source: &str, display: bool, tex: Option<&LatexToMathML>) -> NodeRef
     math
 }
 
-/// Returns the formula in a `<math>` element, or `None` when it is empty.
 pub(crate) fn formula(math: &NodeRef) -> Option<Inline> {
     let mut mathml = String::new();
     for child in math.children() {
@@ -182,9 +164,6 @@ pub(crate) fn formula(math: &NodeRef) -> Option<Inline> {
     })
 }
 
-/// Returns whether an attribute should be stripped from MathML: page-level
-/// styling, scripting, link, namespace or annotation attributes, or names
-/// that are not plain ASCII MathML attribute names (`@click`, `:value`).
 fn is_page_attribute(name: &str) -> bool {
     matches!(
         name,
@@ -197,9 +176,6 @@ fn is_page_attribute(name: &str) -> bool {
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// Writes `node` as XML: elements with their MathML attributes, and escaped
-/// text. A `semantics` element is replaced by its first child. Annotations
-/// are omitted.
 fn markup(node: &NodeRef, out: &mut String) {
     match node.data() {
         NodeData::Text(text) => escape(&text.borrow(), out),
@@ -239,8 +215,6 @@ fn markup(node: &NodeRef, out: &mut String) {
     }
 }
 
-/// Appends `text` escaped for XML, for use as text or in an attribute,
-/// without the characters XML does not allow.
 fn escape(text: &str, out: &mut String) {
     for c in text.chars() {
         match c {
@@ -255,7 +229,6 @@ fn escape(text: &str, out: &mut String) {
     }
 }
 
-/// Returns whether an operator is written with a space on each side.
 fn is_spaced(operator: &str) -> bool {
     matches!(
         operator,
@@ -303,9 +276,6 @@ fn is_spaced(operator: &str) -> bool {
     )
 }
 
-/// Returns the closest plain-text form of a MathML element: `x²`, `xᵢ`,
-/// `β_c`, `(a + b)/c`, `√(a + b)`. Subscripts and superscripts are written
-/// as Unicode sub- and superscript characters when every character has one.
 fn text_of(node: &NodeRef) -> String {
     let Some(name) = node.element_name() else {
         return match node.data() {
@@ -376,7 +346,6 @@ fn text_of(node: &NodeRef) -> String {
     }
 }
 
-/// Returns `text` in parentheses when it is more than one term.
 fn grouped(text: &str) -> String {
     let single = text.chars().count() <= 1 || !text.chars().any(|c| c.is_whitespace() || "+-−=/,·×".contains(c));
     if single {
@@ -467,15 +436,12 @@ fn superscript(c: char) -> Option<char> {
 mod tests {
     use super::*;
 
-    /// Returns a note page of the test sites (`fixtures/formulas`), by its address.
     fn note(address: &str) -> String {
         let name = address.replace("://", "_").replace(['.', '-', '/'], "_");
         let path = format!("{}/formulas/{}.html", env!("READKNIT_FIXTURES"), name);
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("No note {}: {}", path, e))
     }
 
-    /// Returns the `<math>` elements of `html` after its formulas are
-    /// converted to MathML, and the page itself.
     fn formulas(html: &str) -> (Vec<NodeRef>, NodeRef) {
         let page = parse_html_document(&with_formulas_as_mathml(html));
         (elements(&page, "math"), page)
@@ -564,7 +530,6 @@ mod tests {
         assert!(elements(&page, ".mwe-math-element, img[class*=mwe-math-fallback]").is_empty());
     }
 
-    /// Returns the formula for the TeX `source`, as the reader reads it.
     fn formula_of_tex(source: &str, display: bool) -> Inline {
         let tex = LatexToMathML::new(MathCoreConfig::default(), vec![]).unwrap();
         formula(&from_tex(source, display, Some(&tex))).unwrap()

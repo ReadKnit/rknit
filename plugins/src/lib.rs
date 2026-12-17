@@ -1,7 +1,3 @@
-//! ReadKnit's ten built-in export formats, grouped by use case (`Reading`,
-//! `Embedding / LLM-Friendly`, `PKB`, and `Cloud Docs`). Clients configure
-//! them via [`Settings`] and register them with [`plugins`].
-
 pub mod chunks;
 pub mod epub;
 pub mod html;
@@ -18,21 +14,15 @@ use pkb::{LogseqPages, NotionZip, ObsidianVault, RoamJson, TextPack};
 use rknit_api::ir::Asset;
 use rknit_api::plugin::RendererPlugin;
 
-/// Display groups for organizing export formats in clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExportGroupId {
-    /// A. Reading (`epub`, `markdown`)
     Reading,
-    /// B. Embedding / LLM-Friendly (`jsonl`, `chunks`)
     Embedding,
-    /// C. Personal Knowledge Bases (`obsidian`, `textpack`, `logseq`, `roam`)
     Pkb,
-    /// D. Cloud Docs (`notion`, `html`)
     CloudDocs,
 }
 
 impl ExportGroupId {
-    /// Subdirectory name used for this group when exporting multiple formats together.
     pub fn folder_name(self) -> &'static str {
         match self {
             ExportGroupId::Reading => "reading",
@@ -52,15 +42,10 @@ impl ExportGroupId {
     }
 }
 
-/// User-configured export settings passed to ReadKnit's built-in plugins.
 pub struct Settings<'a> {
-    /// Custom CSS appended to the built-in EPUB reader stylesheet.
     pub css: String,
-    /// Optional EPUB cover image asset.
     pub cover: Option<Asset>,
-    /// Chunking options for embedding exports (token budget, overlap, heading breadcrumbs, and image descriptions).
     pub chunks: ChunkConfig,
-    /// Tokenizer used to count tokens during embedding chunking.
     pub tokenizer: &'a dyn Tokenizer,
 }
 
@@ -75,7 +60,6 @@ impl Default for Settings<'_> {
     }
 }
 
-/// Returns all ten built-in plugins in display order, paired with their export group.
 pub fn plugins<'a>(settings: Settings<'a>) -> Vec<(ExportGroupId, Box<dyn RendererPlugin + 'a>)> {
     let Settings {
         css,
@@ -102,7 +86,6 @@ pub fn plugins<'a>(settings: Settings<'a>) -> Vec<(ExportGroupId, Box<dyn Render
     ]
 }
 
-/// Returns the plugin in `plugins` whose id is `id`.
 pub fn plugin_named<'a, 'p>(
     plugins: &'p [(ExportGroupId, Box<dyn RendererPlugin + 'a>)],
     id: &str,

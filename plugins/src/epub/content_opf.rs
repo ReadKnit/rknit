@@ -58,9 +58,6 @@ fn get_items_strings(document: &Document, cover: Option<&Asset>) -> ItemsStringC
     }
 }
 
-/// Returns the package document: the book's details, every file in the package, and the chapters in
-/// reading order. It is an EPUB 3 package. For reading systems older than EPUB 3, `toc.ncx` stays
-/// alongside the navigation document and the `cover` meta is kept in `<metadata>`.
 pub(crate) fn content_opf(document: &Document, cover: Option<&Asset>) -> String {
     let details = &document.details;
     let lang = if details.lang_code.is_empty() {

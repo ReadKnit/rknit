@@ -1,11 +1,3 @@
-//! Logseq outliner graph exporter (`LogseqPages`).
-//!
-//! Writes `pages/<Book>.md` plus `pages/<Book>___<NN> <Section>.md`
-//! (Logseq's namespace filename convention for `[[<Book>/<NN> <Section>]]`)
-//! and `assets/<asset.path>`, with `property:: value` page headers,
-//! tab-indented bullet hierarchies under headings, and deterministic
-//! `id:: <uuid>` / `((<uuid>))` block references for deep anchor links.
-
 use crate::markdown::{escape_text, Markdown};
 use crate::pkb::obsidian::safe_note_title;
 use rknit_api::contract::{
@@ -15,7 +7,6 @@ use rknit_api::ir::{Block, BlockKind, Definition, Document, ImageSource, Inline,
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
 use std::collections::{HashMap, HashSet};
 
-/// Renders a `Document` as a Logseq `pages/` + `assets/` folder.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LogseqPages;
 
@@ -23,8 +14,6 @@ fn clean_prop_value(s: &str) -> String {
     s.replace(['\n', '\r'], " ").trim().to_string()
 }
 
-/// Deterministic UUID v4-shaped identifier for `(doc_key, file, anchor)` so
-/// Logseq `id:: <uuid>` and `((<uuid>))` block references resolve cleanly.
 fn deterministic_uuid(doc_key: &str, file: &str, anchor: &str) -> String {
     fn fnv64(seed: u64, parts: &[&str]) -> u64 {
         let mut h = seed;
@@ -48,12 +37,6 @@ fn deterministic_uuid(doc_key: &str, file: &str, anchor: &str) -> String {
     format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", a, b, c, d, e)
 }
 
-/// Formats a block's Markdown (`block`, after its list `number`) as a single Logseq bullet at
-/// `depth`, indenting every continuation line by `\t * depth + "  "` so multi-line fenced code,
-/// tables, and block properties stay inside one outliner node. The `id::` property goes under the
-/// first line when that line is text. The first line of a code block, table or quote is markup,
-/// which a property after it would break. There the property goes before the first line, where
-/// Logseq keeps the properties of a block that does not start with text.
 fn format_bullet(depth: usize, number: &str, block: &str, block_uuid: Option<&str>) -> String {
     let tabs = "\t".repeat(depth);
     let cont_prefix = format!("{}  ", tabs);
@@ -96,8 +79,6 @@ fn rewrite_asset_paths(blocks: &[Block]) -> Vec<Block> {
     cloned
 }
 
-/// One outliner node: the block written in it, its depth, its list number, and every anchor that
-/// points to it.
 struct Bullet<'b> {
     depth: usize,
     number: String,
@@ -106,7 +87,6 @@ struct Bullet<'b> {
     uuid: Option<String>,
 }
 
-/// Collects the ids of `block` and of every block inside it, and the anchors in its text.
 fn anchors_in(block: &Block, into: &mut Vec<String>) {
     into.extend(
         block
@@ -157,9 +137,6 @@ fn inline_anchors(blocks: &[Block], into: &mut Vec<String>) {
     });
 }
 
-/// Lays `blocks` out as bullets. Everything under a heading nests in it. A list item's first block
-/// is its bullet, and the rest nest under it. The anchors of a list or a rule are assigned to the
-/// next bullet written.
 fn plan_bullets<'b>(blocks: &'b [Block], base_depth: usize, pending: &mut Vec<String>, out: &mut Vec<Bullet<'b>>) {
     let mut heading_stack: Vec<u8> = Vec::new();
     let bullet = |depth: usize, number: String, block: &'b Block, pending: &mut Vec<String>| {
@@ -215,7 +192,6 @@ struct LogseqSectionWriter<'a> {
     current_file: &'a str,
     links: &'a Links,
     page_names_by_file: &'a HashMap<String, String>,
-    /// The `id::` of the bullet that each linked anchor points to, by file and anchor
     anchor_uuids: &'a HashMap<(String, String), String>,
 }
 

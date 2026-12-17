@@ -1,25 +1,10 @@
-//! Renderer plugin contract. Every export format in ReadKnit implements this
-//! contract—built-in formats in Rust as well as third-party plugins loaded by
-//! a client runtime.
-//!
-//! The contract has two parts:
-//! - `PluginMetadata`: user-facing plugin metadata and any external asset
-//!   dependencies requiring user approval (`ApprovedDependency`).
-//! - `RendererPlugin`: renders a `Document` to a `RendererPluginOutput` using
-//!   approved capabilities (`CapabilitiesProvider`).
-//!
-//! Plugins receive their dependencies strictly as data, never as executable code.
-
 use crate::contract::{Error, Output, Rendering, Result, ZipArchive};
 use crate::ir::Document;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use url::Url;
 
-/// Output sink passed to a plugin: an `Output` that can also bundle entries
-/// into a single zip archive.
 pub trait RendererPluginOutput: Output {
-    /// Zips `files` in order (`(archive_path, bytes)`) and writes the archive to `path`.
     fn zip(&mut self, path: &str, files: &[(&str, &[u8])]) -> Result<()>;
 }
 
@@ -33,13 +18,9 @@ impl<O: Output + ?Sized> RendererPluginOutput for O {
     }
 }
 
-/// Renderer plugin that exports a `Document` in a specific format.
 pub trait RendererPlugin {
-    /// Returns user-facing metadata and declared dependencies for this plugin.
     fn metadata(&self) -> PluginMetadata;
 
-    /// Renders `document` into `output` as one or more files and returns the
-    /// resulting output paths.
     fn render(
         &self,
         document: &Document,
@@ -48,31 +29,22 @@ pub trait RendererPlugin {
     ) -> Result<Rendering>;
 }
 
-/// Kind of external asset a plugin may request to download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetType {
-    /// Binary media such as an image, font, or audio file.
     Media,
-    /// JSON data such as a tokenizer vocabulary.
     Json,
-    /// Plain text data.
     Text,
 }
 
-/// Where an approved asset is downloaded from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetSource {
-    /// A fixed HTTPS URL.
     Url(String),
-    /// A URL entered by the user; the string explains what URL is expected.
     UserSelectedUrl(String),
-    /// A URL chosen by the user from a list published at the given HTTPS URL.
     OptionsFromWebsite(String),
 }
 
-/// External asset declared by a plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetDownload {
@@ -80,15 +52,12 @@ pub struct AssetDownload {
     pub source: AssetSource,
 }
 
-/// Dependency that requires user approval before the plugin can access it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginDependency {
-    /// External file downloaded on the plugin's behalf.
     AssetDownload(AssetDownload),
 }
 
-/// Named plugin dependency paired with the approval ID used to look it up at render time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovedDependency {
@@ -96,51 +65,34 @@ pub struct ApprovedDependency {
     pub dependency: PluginDependency,
 }
 
-/// Provides a plugin with access to user-approved dependencies.
 pub trait CapabilitiesProvider {
-    /// Returns the downloader for the dependency approved under `approval_id`.
     fn downloader(&self, approval_id: &str) -> Result<&dyn AssetDownloader>;
 }
 
-/// Empty capability provider for plugins with no approved dependencies.
 impl CapabilitiesProvider for () {
     fn downloader(&self, approval_id: &str) -> Result<&dyn AssetDownloader> {
         Err(Error::new(format!("{:?} wasn't approved", approval_id)))
     }
 }
 
-/// Downloads or retrieves cached bytes for a single user-approved asset.
 pub trait AssetDownloader {
-    /// Returns the asset's bytes (downloaded on demand or served from cache).
     fn download(&self) -> Result<Vec<u8>>;
 }
 
-/// Self-describing plugin metadata shared across all client runtimes.
-/// Call [`PluginMetadata::check`] to validate that a client can display the
-/// plugin and safely request its dependencies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginMetadata {
-    /// Unique format ID: lowercase ASCII letters, digits, and `-`, starting
-    /// with a letter (for example, `"asciidoc"`).
     pub id: String,
-    /// Short display name for the format (for example, `"AsciiDoc"`).
     pub name: String,
-    /// Brief one- or two-sentence description of the format.
     pub description: String,
-    /// Optional icon shown beside the name: a base64 SVG or PNG `data:` URI.
     #[serde(default)]
     pub icon: Option<String>,
-    /// Plugin version string (for example, `"1.0.0"`).
     pub version: String,
-    /// External dependencies requiring user approval.
     #[serde(default)]
     pub approved_deps: Vec<ApprovedDependency>,
 }
 
 impl PluginMetadata {
-    /// Validates that a client can display this metadata and request its
-    /// dependencies, returning a descriptive error otherwise.
     pub fn check(&self) -> Result<()> {
         let refuse = |why: String| Err(Error::new(format!("The plugin's metadata {}", why)));
         if !is_id(&self.id) {
@@ -193,8 +145,6 @@ impl PluginMetadata {
     }
 }
 
-/// Returns whether `address` is an https URL, or an http URL of the local
-/// machine, where a plugin is tested while it is being written.
 fn is_secure(address: &str) -> bool {
     Url::parse(address).is_ok_and(|url| match url.scheme() {
         "https" => true,
@@ -203,8 +153,6 @@ fn is_secure(address: &str) -> bool {
     })
 }
 
-/// Returns whether `id` consists of lowercase letters, digits and `-`, and
-/// starts with a letter.
 fn is_id(id: &str) -> bool {
     id.starts_with(|c: char| c.is_ascii_lowercase())
         && id
@@ -232,8 +180,6 @@ mod tests {
         .unwrap()
     }
 
-    /// A plugin that writes a zip of the titles of a document's sections and
-    /// the words that its dependency downloads.
     struct Outline;
 
     impl RendererPlugin for Outline {

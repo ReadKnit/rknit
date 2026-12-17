@@ -1,6 +1,3 @@
-//! Downloads remote images referenced by fetched pages into document assets,
-//! rewriting each image block to point to its local asset path.
-
 use super::Downloader;
 use rknit_api::contract::Result;
 use rknit_api::contract::{visit_inlines, visit_inlines_mut};
@@ -13,19 +10,8 @@ use std::sync::mpsc::channel;
 use std::sync::Arc;
 use url::Url;
 
-/// The folder of the downloaded images, in their asset paths.
 const MEDIA_FOLDER: &str = "Images";
 
-/// Concurrently downloads remote images referenced in `pages` and rewrites
-/// each image's source to its local asset path.
-///
-/// The observer is notified of the image count before downloads begin.
-/// `downloaded` maps already-fetched image URLs to asset paths so each URL is
-/// downloaded at most once; new assets are appended to both `downloaded` and
-/// `assets`. When `only` is `Some`, only URLs present in that set are
-/// downloaded. Images that fail to download retain their remote URLs and the
-/// fetch continues unless the observer aborts on failure; transient failures
-/// are recorded in `missing` for later retry.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn download_images(
     pages: &mut [&mut [Block]],
@@ -152,16 +138,12 @@ pub(super) fn download_images(
     Ok(())
 }
 
-/// The outcome of downloading one image.
 enum Downloaded {
-    /// The image, by the address of its largest copy.
     Image(String, Asset),
     Missing(Missing),
-    /// The observer stops the fetch (cancelled, or stopped at a failure).
     Stop(Error),
 }
 
-/// Downloads one copy of an image, as the site served it.
 fn download_image(downloader: &dyn Downloader, url: &str) -> Result<(Vec<u8>, MimeType)> {
     let data = downloader.download_url_content(url)?;
     let mime_type = image_type_of(&data).ok_or_else(|| {
@@ -173,7 +155,6 @@ fn download_image(downloader: &dyn Downloader, url: &str) -> Result<(Vec<u8>, Mi
     Ok((data, mime_type))
 }
 
-/// Reads the image type from the first bytes of the file.
 fn image_type_of(data: &[u8]) -> Option<MimeType> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some(MimeType::PNG)
@@ -193,9 +174,6 @@ fn image_type_of(data: &[u8]) -> Option<MimeType> {
     }
 }
 
-/// Returns a file name that is the same every time the same address is
-/// saved, so a book exported twice produces the same output (FNV-1a of the
-/// address).
 fn stable_name(url: &str) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in url.bytes() {
@@ -205,8 +183,6 @@ fn stable_name(url: &str) -> String {
     format!("{:016x}", hash)
 }
 
-/// Returns the type that the extension of an image's address indicates,
-/// when it is a type a book can contain.
 fn mime_type_for_asset_file_name(url: &str) -> Option<MimeType> {
     let url = Url::parse(url).ok()?;
     let (_, extension) = url.path_segments()?.next_back()?.rsplit_once('.')?;
@@ -329,7 +305,6 @@ mod tests {
         assert_eq!(assets.len(), 1);
     }
 
-    /// Serves the image copies it has, and records the reported failures.
     struct SomeCopies {
         held: Vec<&'static str>,
         failures: std::sync::Mutex<Vec<String>>,

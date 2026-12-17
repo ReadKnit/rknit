@@ -1,12 +1,8 @@
-//! IR → Markdown (CommonMark with GFM tables and strikethrough).
-
 use regex::Regex;
 use rknit_api::ir::*;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-/// A placeholder for a line break while inline content is assembled. Each context then writes the
-/// line break in its own way.
 const LINE_BREAK: char = '\u{E000}';
 
 static ENTITY: LazyLock<Regex> =
@@ -14,7 +10,6 @@ static ENTITY: LazyLock<Regex> =
 static ORDERED_MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([0-9]+)([.)])(\s|$)").unwrap());
 static RULE_LIKE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(=+|-+)\s*$").unwrap());
 
-/// Escapes text so that Markdown displays it literally.
 pub fn escape_text(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -39,7 +34,6 @@ pub fn escape_text(text: &str) -> String {
     ENTITY.replace_all(out.as_str(), "&amp;$1;").to_string()
 }
 
-/// Returns a link or image destination that cannot end early.
 pub fn link_destination(url: &str) -> String {
     url.trim()
         .replace(' ', "%20")
@@ -49,12 +43,10 @@ pub fn link_destination(url: &str) -> String {
         .replace('>', "%3E")
 }
 
-/// Splits assembled inline content at its line breaks.
 fn inline_lines(raw: &str) -> Vec<&str> {
     raw.split(LINE_BREAK).map(str::trim).collect()
 }
 
-/// Escapes a line of text so that it is not parsed as a heading, quote, list item or rule.
 pub fn escape_line_start(line: &str) -> String {
     if line.starts_with('#') || line.starts_with('>') || RULE_LIKE.is_match(line) {
         return format!("\\{}", line);
@@ -94,8 +86,6 @@ fn style_markers(style: Style) -> (&'static str, &'static str) {
     }
 }
 
-/// Returns the fence for a code block containing `text`: three or more backticks, long enough that
-/// no run of backticks in the text closes the block early.
 pub fn fence(text: &str) -> String {
     let mut fence = String::from("```");
     while text.contains(fence.as_str()) {
@@ -104,7 +94,6 @@ pub fn fence(text: &str) -> String {
     fence
 }
 
-/// Returns a code span to be written after `before`.
 pub fn code_span(text: &str, before: &str) -> String {
     let text = text.replace(['\n', '\r'], " ");
     if before.ends_with('`') {
@@ -125,19 +114,12 @@ pub fn code_span(text: &str, before: &str) -> String {
     format!("{}{}{}{}{}", fence, pad, text, pad, fence)
 }
 
-/// A rendered block. `is_list` keeps a list tight under the text of the item that contains it.
-/// `is_text` marks a block that starts with a line of text, which can carry an anchor. The first
-/// line of a code block, quote, table or rule is markup and cannot.
 struct Written {
     is_list: bool,
     is_text: bool,
     text: String,
 }
 
-/// Context for rendering a section's IR blocks to Markdown: resolves link
-/// destinations and emits `<a id="..."></a>` markers only for anchors in
-/// `linked_anchors` (since Markdown has no native block IDs). Images keep
-/// their original source (asset path or remote URL).
 pub struct Markdown<'a> {
     pub href: &'a dyn Fn(&str) -> String,
     pub linked_anchors: &'a HashSet<String>,
@@ -393,8 +375,6 @@ mod tests {
         .blocks(blocks)
     }
 
-    /// Converts an HTML fragment to Markdown by parsing it into the IR first. URLs stay relative,
-    /// because there is no page URL to resolve them against.
     fn html_to_markdown(html: &str) -> String {
         write(&read_html(html, "", &HashSet::new()), &HashSet::new())
     }

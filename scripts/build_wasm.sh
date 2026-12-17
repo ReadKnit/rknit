@@ -1,26 +1,4 @@
 #!/bin/bash
-# Builds ReadKnit for JavaScript: compiles `rknit-wasm` to WebAssembly and
-# generates ES module bindings (`wasm-bindgen`) in `bindings/wasm/generated/`
-# (gitignored, loaded by the binding's tests). Release builds also pack the
-# npm tarball `dist/rknit-wasm-<version>.tgz`, which GitHub releases attach
-# for the Chrome extension to install.
-#
-# When a Chrome extension checkout is present next to this directory
-# (`../chrome-extension`, or `READKNIT_CHROME_DIR`), this script also updates
-# it: debug builds copy the generated files into `extension/engine/generated/`,
-# and release builds copy the tarball into `vendor/` and install it via npm.
-#
-# Requirements:
-#   - `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
-#   - `wasm-bindgen-cli` matching the crate's `wasm-bindgen` version
-#   - `cargo-about` for generating third-party licenses (`cargo install cargo-about`)
-#   - `npm` (for packing release tarballs)
-#   - Homebrew LLVM (`brew install llvm`) — needed to compile SQLite's C code
-#     with `llvm-ar` so `wasm-ld` gets a valid symbol index
-#
-# Usage:
-#   scripts/build_wasm.sh          # release build + npm tarball
-#   scripts/build_wasm.sh debug    # faster debug build
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)

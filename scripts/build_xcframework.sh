@@ -1,17 +1,4 @@
 #!/bin/bash
-# Builds ReadKnit for Swift: compiles the static Rust library into an
-# XCFramework and generates UniFFI Swift bindings in `dist/`.
-#
-# Outputs:
-#   dist/ReadKnitFFI.xcframework   static library for this Mac's architecture (arm64 on Apple silicon)
-#   dist/ReadKnit.swift            generated Swift bindings
-#
-# Requirements: Rust (`rustup`), Xcode (`xcodebuild`), and optionally
-# `cargo-about` to bundle `THIRD-PARTY-LICENSES.md` inside the XCFramework.
-#
-# Usage:
-#   scripts/build_xcframework.sh          # release build
-#   scripts/build_xcframework.sh debug    # faster debug build
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)

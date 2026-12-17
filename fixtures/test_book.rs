@@ -1,6 +1,3 @@
-//! The test book in `fixtures/test_book`, as a document. Its content files
-//! are read the same way as a page.
-
 use rknit_api::ir::*;
 use rknit_sources::web::html::read_html;
 use std::collections::HashSet;

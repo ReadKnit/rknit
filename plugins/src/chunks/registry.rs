@@ -1,7 +1,3 @@
-//! Guided catalog of supported embedding tokenizers, spec resolution
-//! (preset IDs, Hugging Face `org/model` slugs, URLs, or local files), and
-//! on-demand disk caching beside the user's library.
-
 use crate::chunks::chunker::fnv1a_hex;
 use crate::chunks::tokenizer::{load_tokenizer, load_tokenizer_auto, HeuristicTokenizer, Tokenizer, TokenizerFormat};
 use rknit_api::contract::{Error, ErrorCode, Result};
@@ -13,29 +9,16 @@ const OPENAI_HOST: &str = "openaipublic.blob.core.windows.net";
 const HF_HOST: &str = "huggingface.co";
 const JSDELIVR_HOST: &str = "cdn.jsdelivr.net";
 
-/// A curated tokenizer choice presented to users by embedding model family.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenizerPreset {
-    /// Short identifier passed to the CLI or a binding
-    /// (`"heuristic"`, `"cl100k_base"`, `"o200k_base"`, `"bge-m3"`,
-    /// `"voyage-3"`, ...).
     pub id: String,
-    /// Human-friendly title for UI pickers.
     pub label: String,
-    /// Representative embedding/LLM models that use this tokenizer.
     pub models: Vec<String>,
-    /// Runtime file format; `None` for the built-in zero-download `heuristic`.
     pub format: Option<TokenizerFormat>,
-    /// Primary public URL used to download the vocabulary file at runtime;
-    /// empty for `heuristic`.
     pub download_url: String,
-    /// Approximate download size in bytes (`0` for `heuristic`).
     pub size_bytes: u64,
 }
 
-/// Returns the public URLs of the OpenAI `.tiktoken` encoding `id`, in the order they are tried, or
-/// none when the encoding is not a preset. OpenAI's own host is unreachable on many networks, so
-/// the Hugging Face and jsDelivr mirrors of the exact file come before it.
 fn tiktoken_urls(id: &str) -> Vec<String> {
     let mirror_repo = match id {
         "cl100k_base" => "microsoft/Phi-3-small-8k-instruct",
@@ -53,7 +36,6 @@ fn hf_tokenizer_url(repo: &str) -> String {
     format!("https://{}/{}/resolve/main/tokenizer.json", HF_HOST, repo)
 }
 
-/// Curated model-first tokenizer presets every client can display and fetch.
 pub fn tokenizer_presets() -> Vec<TokenizerPreset> {
     vec![
         TokenizerPreset {
@@ -142,18 +124,14 @@ pub fn tokenizer_presets() -> Vec<TokenizerPreset> {
     ]
 }
 
-/// The result of resolving a user's tokenizer choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedTokenizer {
-    /// Built-in zero-download heuristic estimator.
     Heuristic,
-    /// A local `.tiktoken` or `tokenizer.json` file on disk.
     LocalFile {
         name: String,
         format: Option<TokenizerFormat>,
         path: String,
     },
-    /// A downloadable vocabulary file (preset, Hugging Face `org/model` slug, or direct URL).
     Remote {
         name: String,
         format: Option<TokenizerFormat>,
@@ -213,9 +191,6 @@ fn is_hf_repo_slug(spec: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// Returns the name of the tokenizer at `url`: for a Hugging Face `tokenizer.json`, its
-/// `org/model` repository; for any other `tokenizer.*` file, its parent folder name; otherwise
-/// the file stem (e.g. `cl100k_base`), or `"custom"` when the URL has no path segments.
 fn name_of_url(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let segments: Vec<&str> = path
@@ -242,8 +217,6 @@ fn name_of_url(url: &str) -> String {
     }
 }
 
-/// Resolves a user-given `spec` (`"heuristic"`, preset ID, Hugging Face
-/// `org/model` slug, direct URL, or local file path) into how to load it.
 pub fn resolve_tokenizer_spec(spec: &str) -> Result<ResolvedTokenizer> {
     let trimmed = spec.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("heuristic") {
@@ -324,9 +297,6 @@ pub fn resolve_tokenizer_spec(spec: &str) -> Result<ResolvedTokenizer> {
     )))
 }
 
-/// Downloads tokenizer `name` from `primary_url`, then from each of `fallback_urls`, until one
-/// returns a file that parses. When none does, the error includes every URL's failure reason, and
-/// is transient if any of them is.
 fn download_and_validate(
     name: &str,
     format: Option<TokenizerFormat>,
@@ -352,8 +322,6 @@ fn download_and_validate(
     Err(Error::with_details(causes.join("; "), code))
 }
 
-/// Persistent folder of downloaded runtime tokenizers shared across local
-/// clients (`<library_folder>/tokenizers`).
 pub struct TokenizerCache {
     dir: PathBuf,
 }
@@ -363,9 +331,6 @@ impl TokenizerCache {
         TokenizerCache { dir: dir.into() }
     }
 
-    /// Returns `None` when `library_path` is empty or `:memory:`. Otherwise returns the folder
-    /// named by `READKNIT_TOKENIZERS` when non-empty, or the `tokenizers` folder next to
-    /// `library_path`.
     pub fn beside_library(library_path: &str) -> Option<TokenizerCache> {
         if library_path.is_empty() || library_path == ":memory:" {
             return None;
@@ -384,8 +349,6 @@ impl TokenizerCache {
         Some(TokenizerCache::at(base.join("tokenizers")))
     }
 
-    /// Returns the preset IDs ready to use offline: always `"heuristic"`, plus any preset whose
-    /// vocabulary file is cached on disk.
     pub fn cached_preset_ids(&self) -> HashSet<String> {
         let mut out = HashSet::new();
         out.insert("heuristic".to_string());
@@ -400,10 +363,6 @@ impl TokenizerCache {
         out
     }
 
-    /// Loads `spec` from cache or local disk, calling `download(url)` only
-    /// when a remote tokenizer is not cached yet (falling back across mirror
-    /// URLs when available). Downloaded bytes are parsed and validated before
-    /// being written to disk.
     pub fn load_or_download(
         &self,
         spec: &str,
@@ -413,14 +372,10 @@ impl TokenizerCache {
     }
 }
 
-/// Loads `spec` without a persistent cache folder (e.g. for an `:memory:` library).
 pub fn load_spec_uncached(spec: &str, download: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Box<dyn Tokenizer>> {
     Ok(load(spec, None, download)?.0)
 }
 
-/// Loads `spec` and returns the file it was read from or saved to. A local file is read in place. A
-/// remote file is read from the `cache` folder when it is there. Otherwise it is downloaded and,
-/// when there is a `cache` folder, saved in it.
 fn load(
     spec: &str,
     cache: Option<&Path>,

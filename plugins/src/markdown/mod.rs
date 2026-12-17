@@ -1,7 +1,3 @@
-//! Exports a document as a folder of Markdown files: `README.md` with the
-//! table of contents, one file per section in reading order with previous/next
-//! navigation links, and local images at their asset paths.
-
 mod content;
 
 pub use content::{code_span, escape_line_start, escape_text, fence, link_destination, Markdown};
@@ -13,15 +9,12 @@ use rknit_api::ir::{Document, Inline, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
 use std::collections::{HashMap, HashSet};
 
-/// The book's first file: its details and its table of contents.
 const INDEX_FILE: &str = "README.md";
 
 fn link(text: &str, destination: &str) -> String {
     format!("[{}]({})", escape_text(text), link_destination(destination))
 }
 
-/// Returns the title used to list and head a section: its own title, or its position in the book
-/// when it has none, because a link without text cannot be selected.
 fn section_label(section: &Section, order: usize) -> String {
     if section.title.trim().is_empty() {
         format!("Section {}", order)
@@ -30,13 +23,9 @@ fn section_label(section: &Section, order: usize) -> String {
     }
 }
 
-/// Writes a document as a folder of Markdown files.
 pub struct MarkdownFolder;
 
 impl MarkdownFolder {
-    /// Returns a section's file: its title (`label`), its credits (author, source and publication
-    /// date), then its content. For a page that could not be read (`failed`), the file states the
-    /// reason.
     fn section_file(
         &self,
         section: &Section,
@@ -80,8 +69,6 @@ impl MarkdownFolder {
         out
     }
 
-    /// Returns `README.md`: the book's details and its sections in reading order, each listed by
-    /// its label and linked to its file.
     fn index(&self, document: &Document, files: &[String], labels: &[String]) -> String {
         fn contents<'a>(
             sections: &[Section],
@@ -112,8 +99,6 @@ impl MarkdownFolder {
     }
 }
 
-/// Returns the file name of each section of `document` in its Markdown folder, in reading order:
-/// its zero-padded position and its title's slug ("03-title.md").
 pub fn section_files(document: &Document) -> Vec<String> {
     let sections = sections_in_order(document);
     let digits = sections.len().to_string().len().max(2);
@@ -145,7 +130,6 @@ impl RendererPlugin for MarkdownFolder {
         }
     }
 
-    /// Writes README.md, a file per section, and the images.
     fn render(
         &self,
         document: &Document,

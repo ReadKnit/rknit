@@ -1,10 +1,5 @@
-//! Base64 (RFC 4648, padded), used to encode and decode bytes as text:
-//! encoding images as `data:` URIs in single-file HTML, and decoding the
-//! tokens of a tiktoken vocabulary.
-
 const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// Encodes `bytes` as Base64.
 pub fn encode_base64(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -27,8 +22,6 @@ pub fn encode_base64(bytes: &[u8]) -> String {
     out
 }
 
-/// Decodes the Base64 `text` into bytes. Returns `None` if `text` is not
-/// valid Base64, or has padding anywhere other than at its end.
 pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
     fn value(b: u8) -> Option<u8> {
         match b {

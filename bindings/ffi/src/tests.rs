@@ -1,8 +1,6 @@
 use super::*;
 use std::sync::Mutex;
 
-/// Serves two pages (the first linking to the second) and one image, instead of
-/// the app's web view.
 struct TwoPages;
 
 impl PageLoader for TwoPages {
@@ -37,12 +35,10 @@ impl PageLoader for TwoPages {
     }
 }
 
-/// Test observer that records fetch callbacks and aborts on the first failure.
 #[derive(Default)]
 struct Recorder {
     downloads: Mutex<Vec<String>>,
     failures: Mutex<Vec<String>>,
-    /// Announced page and image batch counts in callback order.
     told: Mutex<Vec<String>>,
 }
 
@@ -313,8 +309,6 @@ fn toc_candidates_come_back_as_records() {
     );
 }
 
-/// Serves the two pages and the picture, but page two and the picture time
-/// out while the site is down.
 struct SometimesDown {
     down: std::sync::atomic::AtomicBool,
 }
@@ -341,7 +335,6 @@ impl PageLoader for SometimesDown {
     }
 }
 
-/// Continues past failures, as the app does.
 struct GoesOn;
 
 impl FetchObserver for GoesOn {
@@ -356,8 +349,6 @@ impl FetchObserver for GoesOn {
     }
 }
 
-/// Continues past failures, and cancels the fetch once its first page has
-/// arrived, as the user does with Cancel.
 #[derive(Default)]
 struct CancelsAfterAPage {
     cancelled: std::sync::atomic::AtomicBool,

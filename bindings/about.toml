@@ -1,7 +1,3 @@
-# Configuration for cargo-about, used by bindings/third_party.sh when
-# packaging compiled binding binaries (rknit-wasm and rknit-ffi). Lists the
-# licenses allowed for bundled dependencies; the script fails if any crate uses
-# an unlisted license. Always review a license before adding it here.
 accepted = [
     "MIT",
     "MIT-0",

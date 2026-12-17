@@ -1,6 +1,3 @@
-//! Serialized origin metadata stored with a document so it can be refetched
-//! later from the same starting page, table of contents, and exclusions.
-
 use super::dom::parse_html_document;
 use super::robots::Robots;
 use super::toc_discovery::{discover_toc_at, links_in_html, TocCandidate};
@@ -10,45 +7,27 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// Serialized origin of a document's pages, stored as `DocumentSummary::source`
-/// (passed via the `description` parameter of `Library::fetch` and
-/// `Library::store`). Fields are declared in alphabetical order so JSON
-/// serialization is deterministic across clients.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Origin {
-    /// URL of the page where the table of contents was discovered.
     pub address: String,
-    /// User-reordered page list (including manually added links). On refetch,
-    /// these pages keep their order and newly discovered pages are appended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arranged: Option<Vec<UrlDesc>>,
-    /// Page URLs excluded from the table of contents (also excluded on refetch).
     #[serde(default)]
     pub excluded: Vec<String>,
-    /// Whether to also fetch linked same-site pages into an appendix.
     #[serde(default)]
     pub follow_internal_links: bool,
-    /// Whether the page at `address` itself is included as the first chapter
-    /// (unless already present in the discovered list).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub includes_address: bool,
-    /// Explicit page list when URLs were supplied directly instead of discovered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub links: Option<Vec<UrlDesc>>,
-    /// CSS selectors for user-picked page regions used to re-extract links.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<Vec<String>>,
-    /// Discovery method (`TocSource::name`, e.g. `"navigation"` or `"feed"`),
-    /// or a client-defined tag for direct or picked links.
     pub toc: String,
-    /// Candidate label disambiguating multiple tables of contents of the same kind.
     #[serde(default)]
     pub toc_label: String,
 }
 
 impl Origin {
-    /// Creates the origin of a document made from the table of contents
-    /// `candidate`, found in the page at `address`, with nothing excluded.
     pub fn found(address: &str, candidate: &TocCandidate) -> Origin {
         Origin {
             address: address.to_string(),
@@ -58,30 +37,20 @@ impl Origin {
         }
     }
 
-    /// Parses the origin a document stores as its `source`. Fails for a
-    /// document stored before origins were recorded, or one whose client
-    /// described its source in its own format.
     pub fn of(source: &str) -> Result<Origin> {
         serde_json::from_str(source).map_err(|_| {
             Error::new("This document does not say where its pages came from, so it cannot be fetched again")
         })
     }
 
-    /// Returns the origin as the `source` string a document stores.
     pub fn json(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
     }
 
-    /// Filters `urls` to exclude entries in `self.excluded`, preserving
-    /// nesting by promoting children of excluded entries.
     fn kept(&self, urls: &[UrlDesc]) -> Vec<UrlDesc> {
         without(urls, &self.excluded.iter().map(String::as_str).collect())
     }
 
-    /// Reconciles currently discovered non-excluded pages (`listed`) with the
-    /// user's saved ordering: manually arranged pages come first, followed by
-    /// any newly discovered pages not already present. Prepends `self.address`
-    /// if `includes_address` is set and it is not already in the list.
     fn placed(&self, listed: Vec<UrlDesc>) -> Vec<UrlDesc> {
         let mut pages = match &self.arranged {
             Some(arranged) => {
@@ -103,16 +72,6 @@ impl Origin {
         pages
     }
 
-    /// Returns the pages to fetch the document from again, in their current
-    /// state. If links were given, they are returned without downloading
-    /// `address`, still excluding any pages in `excluded`. Otherwise the
-    /// page at `address` is downloaded again through `downloader`, and the
-    /// links are taken from the parts of it where they were picked, or from
-    /// its table of contents of the same kind (the one with the same label,
-    /// when there are several), including new pages. The excluded pages stay
-    /// excluded. The page itself is included when it is one of the document's
-    /// pages (`includes_address`), and the pages arranged by hand come first,
-    /// in their order (`arranged`).
     pub fn pages(&self, downloader: &dyn Downloader) -> Result<Vec<UrlDesc>> {
         if let Some(links) = &self.links {
             return Ok(self.kept(links));
@@ -140,9 +99,6 @@ impl Origin {
         Ok(self.placed(kept))
     }
 
-    /// Returns those pages for a check the user did not request (the check
-    /// of a watched source). It behaves like `pages`, but fails if the site's
-    /// `robots.txt` disallows the page that lists them.
     pub fn pages_unasked(&self, downloader: &dyn Downloader) -> Result<Vec<UrlDesc>> {
         if self.links.is_none() && !Robots::of(&self.address, downloader).allows(&self.address) {
             return Err(Error::new(format!(
@@ -153,13 +109,10 @@ impl Origin {
         self.pages(downloader)
     }
 
-    /// Builds a `WebSource` to re-fetch this document's pages through `downloader`.
     pub fn source(&self, downloader: Arc<dyn Downloader>) -> Result<WebSource> {
         Ok(self.source_of(&self.pages(downloader.as_ref())?, downloader))
     }
 
-    /// Builds a `WebSource` for the initial fetch from an already-discovered
-    /// `listed` URL tree, filtering out `self.excluded`.
     pub fn source_of(&self, listed: &[UrlDesc], downloader: Arc<dyn Downloader>) -> WebSource {
         WebSource {
             follow_internal_links: self.follow_internal_links,
@@ -167,7 +120,6 @@ impl Origin {
         }
     }
 
-    /// Extracts links from the elements of `page` matching `selectors`.
     fn picked_links(&self, page: &str, address: &str, selectors: &[String]) -> Result<Vec<UrlDesc>> {
         let document = parse_html_document(page);
         let parts: String = selectors
@@ -184,9 +136,6 @@ impl Origin {
         Ok(links_in_html(&parts, address))
     }
 
-    /// Re-discovers the matching table of contents at the saved address. It prefers the
-    /// candidate with the original label, falling back to another candidate of
-    /// the same source kind if the label changed.
     fn table_of_contents(&self, downloader: &dyn Downloader) -> Result<Vec<UrlDesc>> {
         let mut candidates = discover_toc_at(&self.address, downloader)?;
         candidates.retain(|candidate| candidate.source.name() == self.toc);
@@ -208,8 +157,6 @@ impl Origin {
     }
 }
 
-/// Filters `urls` to exclude entries in `left_out`, preserving hierarchy.
-/// Children of an excluded entry are promoted to its position.
 fn without(urls: &[UrlDesc], left_out: &HashSet<&str>) -> Vec<UrlDesc> {
     urls.iter()
         .flat_map(|entry| {
@@ -226,7 +173,6 @@ fn without(urls: &[UrlDesc], left_out: &HashSet<&str>) -> Vec<UrlDesc> {
         .collect()
 }
 
-/// Returns every address `urls` lists, including nested ones.
 fn addresses(urls: &[UrlDesc]) -> HashSet<&str> {
     urls.iter()
         .flat_map(|entry| std::iter::once(entry.url.as_str()).chain(addresses(&entry.sub_urls)))
@@ -239,7 +185,6 @@ mod tests {
     use crate::web::toc_discovery::discover_toc;
     use std::collections::HashMap;
 
-    /// Serves pages from a map.
     struct Site(HashMap<&'static str, &'static str>);
 
     impl Downloader for Site {

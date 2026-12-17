@@ -1,4 +1,2 @@
-# Path to the shared test fixtures directory, set once at the workspace root so
-# tests in every crate locate it regardless of nesting depth.
 [env]
 READKNIT_FIXTURES = { value = "fixtures", relative = true }

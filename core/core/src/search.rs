@@ -1,17 +1,9 @@
-//! SQLite FTS5 trigram full-text index covering section titles and plain
-//! text. Matches case- and accent-insensitively on any substring (for example,
-//! `"torch"` matches `"PyTorch"`).
-
 use crate::Stored;
 use rknit_api::contract::{plain_text, Result};
 use rknit_api::ir::{Block, Section};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
-/// The index, and the trigger that keeps it in sync with the stored
-/// sections: when a section is removed (its document is deleted or
-/// replaced), its entry is removed from the index. A section is indexed
-/// under its own id.
 pub(crate) const SCHEMA: &str = r#"
 CREATE VIRTUAL TABLE IF NOT EXISTS section_text USING fts5(
     title, text, tokenize = 'trigram remove_diacritics 1'
@@ -21,37 +13,26 @@ CREATE TRIGGER IF NOT EXISTS section_text_removed AFTER DELETE ON sections BEGIN
 END;
 "#;
 
-/// A section matching a library search query.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchHit {
     pub document_id: i64,
     pub document_title: String,
     pub display_order: u16,
     pub title: String,
-    /// Text snippet around the first body match (or the opening text when only
-    /// the title matched), split into matched and unmatched segments.
     pub excerpt: Vec<ExcerptPart>,
 }
 
-/// Segment of a [`SearchHit::excerpt`], flagged as matched or surrounding text.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExcerptPart {
     pub text: String,
     pub matched: bool,
 }
 
-/// The number of characters of text an excerpt shows before the first match,
-/// and in total.
 const BEFORE: usize = 60;
 const LENGTH: usize = 220;
-/// The markers the index puts around a match in the text it returns: two
-/// characters from Unicode's private use area. They have no meaning in a
-/// page's text and are removed from the text that is indexed.
 const OPEN: char = '\u{E000}';
 const CLOSE: char = '\u{E001}';
 
-/// Indexes `section`, stored as row `section_id`, replacing the index's
-/// previous entry for it.
 pub(crate) fn index(connection: &Connection, section_id: i64, section: &Section) -> Result<()> {
     index_text(connection, section_id, &section.title, &section.blocks)
 }
@@ -70,10 +51,6 @@ fn index_text(connection: &Connection, section_id: i64, title: &str, blocks: &[B
     Ok(())
 }
 
-/// Builds the index query for `query`. Every word of `query` is required,
-/// matches any part of a word, and has its quotes removed. A word shorter
-/// than three characters matches nothing by itself, so it is dropped.
-/// Returns `None` when no word remains.
 fn index_query(query: &str) -> Option<String> {
     let words: Vec<String> = query
         .split_whitespace()
@@ -84,16 +61,6 @@ fn index_query(query: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-/// Returns the sections of the library that contain every word of `query`,
-/// at most `limit`. The section whose first match is nearest its start comes
-/// first:
-///
-/// - a section with a match in its title comes before one with matches in
-///   its text only;
-/// - within each group, sections are ordered by the position of the first
-///   match, in the title or in the text;
-/// - sections whose first matches are at the same position are ordered by
-///   how much of their content is the query's words (bm25).
 pub(crate) fn search(connection: &Connection, query: &str, limit: u32) -> Result<Vec<SearchHit>> {
     let Some(asked) = index_query(query) else {
         return Ok(vec![]);
@@ -127,8 +94,6 @@ pub(crate) fn search(connection: &Connection, query: &str, limit: u32) -> Result
     rows.collect::<std::result::Result<Vec<_>, _>>().stored()
 }
 
-/// Returns the part of `highlighted` (a section's text with its matches
-/// marked) around its first match, on one line and cut between words.
 fn excerpt(highlighted: &str) -> Vec<ExcerptPart> {
     let text: String = {
         let words: Vec<&str> = highlighted.split_whitespace().collect();

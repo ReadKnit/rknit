@@ -1,5 +1,3 @@
-//! Read-only MCP server over stdio.
-
 mod server;
 mod tools;
 use rmcp::transport::stdio;

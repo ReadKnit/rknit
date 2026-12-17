@@ -2,12 +2,8 @@ use crate::html::{escaped, Html};
 use rknit_api::contract::{published, source_host};
 use rknit_api::ir::{Missing, Section};
 
-/// The text of a chapter whose section has no content.
 const BLANK_CHAPTER: &str = "<div>This page has no content.</div>";
 
-/// Renders one section as its XHTML file in the EPUB: its title (`label`), its source, author and
-/// publication date, then its content. For a page that could not be read (`failed`), the file
-/// states the reason. `stylesheets` are hrefs relative to the chapter file, linked in order.
 pub(crate) fn chapter_xhtml(
     section: &Section,
     label: &str,

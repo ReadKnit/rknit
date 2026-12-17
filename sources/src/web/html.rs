@@ -1,12 +1,3 @@
-//! HTML → IR: reads the readable part of a page into blocks. The IR
-//! contains only what every format can display, so this reader also repairs
-//! common markup problems:
-//! - An element that no format supports is replaced by its content.
-//! - A block inside a link or a `span` is merged into the surrounding text.
-//! - Anything a page puts between list items is appended to the previous item.
-//! - An `id` used twice refers to its first occurrence only.
-//! - Every `id` becomes an anchor that every format accepts.
-
 use super::dom::{normalize_text, parse_html_document, runs_a_script, NodeExt, NodeRef};
 use super::math::formula;
 use kuchikikiki::NodeData;
@@ -16,9 +7,6 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use url::Url;
 
-/// Reads `html`, a page or a part of one, into blocks: the content of its
-/// body. Relative URLs are resolved against `base_url`. An image whose `src`
-/// is one of `assets` refers to that asset.
 pub fn read_html(html: &str, base_url: &str, assets: &HashSet<String>) -> Vec<Block> {
     let document = parse_html_document(html);
     let body = document
@@ -28,9 +16,6 @@ pub fn read_html(html: &str, base_url: &str, assets: &HashSet<String>) -> Vec<Bl
     read_blocks(&body, base_url, assets)
 }
 
-/// Reads the content of `node` (its children, with its own `id`) into
-/// blocks. Relative URLs are resolved against `base_url`. An image whose
-/// `src` is one of `assets` refers to that asset.
 pub(crate) fn read_blocks(node: &NodeRef, base_url: &str, assets: &HashSet<String>) -> Vec<Block> {
     let reader = Reader::new(base_url, assets);
     let mut blocks = Blocks::default();
@@ -39,12 +24,10 @@ pub(crate) fn read_blocks(node: &NodeRef, base_url: &str, assets: &HashSet<Strin
     blocks.finish()
 }
 
-/// Returns whether an element contains nothing a reader displays.
 fn is_skipped(name: &str) -> bool {
     matches!(name, "script" | "style" | "noscript" | "template" | "head")
 }
 
-/// Returns whether an element is inline markup, read as part of the surrounding text.
 fn is_inline(name: &str) -> bool {
     matches!(
         name,
@@ -83,7 +66,6 @@ fn is_inline(name: &str) -> bool {
     )
 }
 
-/// Returns whether an element only groups blocks. Its content starts and ends a block.
 fn is_container(name: &str) -> bool {
     matches!(
         name,
@@ -138,11 +120,6 @@ fn is_block_level(name: &str) -> bool {
         || matches!(name, "ul" | "ol" | "pre" | "blockquote" | "dl" | "table" | "hr")
 }
 
-/// Returns the candidates a `srcset` lists, each as a URL and its descriptor
-/// (`650w`, `2x`, or empty for `1x`). The value is split as browsers split
-/// it: a URL runs to the next space, so a comma inside a URL belongs to it.
-/// A comma ends a candidate only at the end of its URL or after its
-/// descriptor.
 fn srcset_copies(srcset: &str) -> Vec<(&str, &str)> {
     let mut copies = vec![];
     let mut rest = srcset;
@@ -164,9 +141,6 @@ fn srcset_copies(srcset: &str) -> Vec<(&str, &str)> {
     }
 }
 
-/// Returns the copies of an image, largest first: the copies its `srcset`
-/// lists, ordered by width, or by pixel density when it gives no widths,
-/// and its `src`.
 fn image_copies(img: &NodeRef) -> Vec<String> {
     let src = img
         .attr_value("src")
@@ -197,7 +171,6 @@ fn image_copies(img: &NodeRef) -> Vec<String> {
     addresses
 }
 
-/// Returns whether `content` displays anything: text, code, an image or a formula.
 fn has_content(content: &[Inline]) -> bool {
     content.iter().any(|inline| match inline {
         Inline::Text { text } => !text.trim().is_empty(),
@@ -217,8 +190,6 @@ fn anchors_in(content: &[Inline]) -> Vec<String> {
     anchors
 }
 
-/// Appends text with its whitespace collapsed. `space` is true when the
-/// preceding content ends with a space or this is the start of a block.
 fn push_text(text: &str, run: &mut Vec<Inline>, space: &mut bool) {
     let mut collapsed = String::with_capacity(text.len());
     for c in text.chars() {
@@ -241,7 +212,6 @@ fn push_text(text: &str, run: &mut Vec<Inline>, space: &mut bool) {
     }
 }
 
-/// Appends `inlines`, merging text with the text it follows.
 fn append_inlines(run: &mut Vec<Inline>, inlines: Vec<Inline>) {
     for inline in inlines {
         match (run.last_mut(), inline) {
@@ -265,8 +235,6 @@ fn trim_end_space(run: &mut Vec<Inline>) {
     }
 }
 
-/// Removes the spaces and line breaks at the edges of `content` and returns
-/// them. Inline markup must wrap its content tightly.
 fn take_edges(content: &mut Vec<Inline>) -> (Vec<Inline>, Vec<Inline>) {
     let mut leading = vec![];
     loop {
@@ -296,8 +264,6 @@ fn take_edges(content: &mut Vec<Inline>) -> (Vec<Inline>, Vec<Inline>) {
     (leading, trailing)
 }
 
-/// Cleans up a block's inline content: no space at its ends or before a
-/// line break, and no line break at its ends.
 fn tidy(run: Vec<Inline>) -> Vec<Inline> {
     let mut out: Vec<Inline> = vec![];
     for inline in run {
@@ -327,7 +293,6 @@ fn tidy(run: Vec<Inline>) -> Vec<Inline> {
     out
 }
 
-/// Collects the text of a code listing, preserving every space and line break.
 fn preformatted_text(node: &NodeRef, out: &mut String) {
     for child in node.children() {
         match child.data() {
@@ -339,8 +304,6 @@ fn preformatted_text(node: &NodeRef, out: &mut String) {
     }
 }
 
-/// Returns the programming language a `<pre>` or `<code>` element declares,
-/// from the attributes sites commonly use for it.
 fn declared_language(node: &NodeRef) -> Option<String> {
     let from_class = node.attr_value("class").and_then(|class| {
         class.split_whitespace().find_map(|token| {
@@ -364,8 +327,6 @@ fn declared_language(node: &NodeRef) -> Option<String> {
         .filter(|language| !language.is_empty() && language != "none")
 }
 
-/// Returns the language of a code listing, declared on the `<pre>` or on
-/// the `<code>` inside it.
 fn code_language(pre: &NodeRef) -> String {
     declared_language(pre)
         .or_else(|| {
@@ -376,15 +337,11 @@ fn code_language(pre: &NodeRef) -> String {
         .unwrap_or_default()
 }
 
-/// The blocks being read: the blocks created so far, the inline content of
-/// the current block, and the anchors waiting for the next block.
 struct Blocks {
     blocks: Vec<Block>,
     run: Vec<Inline>,
-    /// Whether `run` ends with a space, or is empty.
     space: bool,
     pending: Vec<String>,
-    /// The id of the current paragraph, for the block it becomes.
     paragraph_id: Option<String>,
 }
 
@@ -401,7 +358,6 @@ impl Default for Blocks {
 }
 
 impl Blocks {
-    /// Ends the current paragraph.
     fn flush(&mut self) {
         let content = tidy(std::mem::take(&mut self.run));
         self.space = true;
@@ -416,7 +372,6 @@ impl Blocks {
         self.push_named(None, kind);
     }
 
-    /// Adds a block with the id `id`. The waiting anchors mark where it starts.
     fn push_named(&mut self, id: Option<String>, kind: BlockKind) {
         if !self.run.is_empty() {
             self.flush();
@@ -435,7 +390,6 @@ impl Blocks {
         });
     }
 
-    /// Records that a block with the id `id` was dropped. Its id waits for the next block.
     fn left_out(&mut self, id: Option<String>) {
         self.pending.extend(id);
     }
@@ -464,7 +418,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Returns the anchor of `node`, when it has an `id` that no earlier element used.
     fn anchor_of(&self, node: &NodeRef) -> Option<String> {
         let id = anchor_id(node.attr_value("id")?.as_str());
         if id.is_empty() || !self.seen_ids.borrow_mut().insert(id.clone()) {
@@ -617,8 +570,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// A list contains only items. Anything a page puts between them is
-    /// appended to the previous item, or starts an item when there is none.
     fn list_items(&self, list: &NodeRef) -> Vec<Vec<Block>> {
         let mut items: Vec<Blocks> = vec![];
         for child in list.children() {
@@ -645,9 +596,6 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    /// A definition list contains terms and descriptions. A wrapper around
-    /// them is replaced by its content, and anything else with content is a
-    /// description.
     fn definitions_into(&self, list: &NodeRef, entries: &mut Vec<Definition>) {
         for child in list.children() {
             match child.element_name() {
@@ -721,7 +669,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Returns the content of `node` read as one line of text.
     fn inlines_of(&self, node: &NodeRef) -> Vec<Inline> {
         let mut run = vec![];
         let mut space = true;
@@ -829,11 +776,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Returns the content of an inline markup element, and the spaces and
-    /// line breaks that were at its trailing edge. Inline markup must wrap its
-    /// content tightly, so the whitespace at the leading edge goes into `run`
-    /// before it. Returns `None` when the element displays nothing, after
-    /// appending its content to `run`.
     fn marked_up(&self, node: &NodeRef, run: &mut Vec<Inline>, space: &mut bool) -> Option<(Vec<Inline>, Vec<Inline>)> {
         let mut content = vec![];
         self.inline_children(node, &mut content, space);
@@ -852,7 +794,6 @@ mod tests {
     use super::*;
     use rknit_plugins::html::{image_src_as_is, Html};
 
-    /// Reads the body of `html` into the IR and writes it back as HTML.
     fn read(html: &str) -> String {
         let doc = parse_html_document(html);
         let body = doc.select_first("body").unwrap();

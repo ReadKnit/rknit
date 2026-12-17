@@ -1,18 +1,7 @@
-//! Core ReadKnit library and export coordinator. Stores documents as IR in
-//! SQLite, executes fetches through the [`rknit_api::contract::Source`] trait,
-//! forwards progress to [`rknit_api::contract::ProgressTracker`], and packages
-//! plugin outputs via [`export`] and [`export_together`].
-//!
-//! This crate names no export format; clients register whichever plugins they
-//! support (`rknit-plugins` for Rust clients, or JavaScript plugins in the
-//! browser). The web source is re-exported as [`web`].
-
 mod export;
 mod library;
 mod search;
 
-/// Converts the errors of the storage, and of the JSON it stores, into
-/// ReadKnit's errors.
 trait Stored<T> {
     fn stored(self) -> Result<T>;
 }

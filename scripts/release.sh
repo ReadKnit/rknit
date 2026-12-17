@@ -1,29 +1,4 @@
 #!/bin/bash
-# Releases the ReadKnit engine for the current workspace version:
-#
-#   1. Builds the WebAssembly engine (`scripts/build_wasm.sh`, which generates
-#      `THIRD-PARTY-LICENSES.md` into the package and packs `rknit-wasm`).
-#   2. Creates GitHub release `v<version>` on `github.com/ReadKnit/rknit` at
-#      the current commit with the npm tarball attached.
-#   3. Publishes workspace crates to crates.io from a clean checkout of that tag.
-#
-# Only committed, publicly mirrored code is released. The script aborts if
-# `cargo fmt --all -- --check` fails, if this directory has uncommitted changes,
-# or if `github.com/ReadKnit/rknit` has not yet synced to the current commit. Each
-# version is released once; `--replace` recreates the GitHub release and moves
-# the tag to the current commit (crates already on crates.io are skipped).
-#
-# If a Chrome extension checkout exists next to this directory (or at
-# `READKNIT_CHROME_DIR`), `build_wasm.sh` installs the tarball there, leaving
-# `package.json` and `package-lock.json` updated for you to commit.
-#
-# Requirements: everything required by `scripts/build_wasm.sh`, an
-# authenticated GitHub CLI (`gh`) with write access to the repository, and
-# `cargo login` credentials for crates.io.
-#
-# Usage:
-#   scripts/release.sh             # release a new workspace version
-#   scripts/release.sh --replace   # recreate an existing GitHub release
 set -euo pipefail
 
 repository=ReadKnit/rknit

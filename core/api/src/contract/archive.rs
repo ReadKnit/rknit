@@ -1,14 +1,3 @@
-//! Deterministic in-memory zip writer used across ReadKnit.
-//!
-//! Writes entries in insertion order with explicit directory entries (required
-//! by some unzip tools) and fixed timestamps so identical inputs always
-//! produce byte-identical archives.
-//!
-//! EPUB's `mimetype` entry and already-compressed formats (PNG, JPEG, GIF,
-//! WebP, EPUB, ZIP, and TextPack) are stored uncompressed; all other entries
-//! use deflate compression. Used by archive-based formats (EPUB, TextPack,
-//! Notion, multi-file plugins) and multi-format exports.
-
 use crate::contract::render::inside;
 use crate::contract::{Error, Output, Result};
 use std::collections::HashSet;
@@ -20,8 +9,6 @@ fn archive_error(e: impl std::fmt::Display) -> Error {
     Error::new(format!("Could not write zip archive: {}", e))
 }
 
-/// An in-memory zip archive. Entries are written incrementally and finalized
-/// into bytes by [`ZipArchive::finish`].
 pub struct ZipArchive {
     writer: ZipWriter<Cursor<Vec<u8>>>,
     folders: HashSet<String>,
@@ -34,7 +21,6 @@ impl Default for ZipArchive {
 }
 
 impl ZipArchive {
-    /// Creates an empty zip archive.
     pub fn new() -> ZipArchive {
         ZipArchive {
             writer: ZipWriter::new(Cursor::new(Vec::new())),
@@ -42,7 +28,6 @@ impl ZipArchive {
         }
     }
 
-    /// Finishes the archive and returns its bytes.
     pub fn finish(self) -> Result<Vec<u8>> {
         Ok(self.writer.finish().map_err(archive_error)?.into_inner())
     }

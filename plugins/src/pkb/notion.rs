@@ -1,11 +1,3 @@
-//! Notion "Markdown & CSV" `.notion.zip` archive exporter (`NotionZip`).
-//!
-//! Packages a book into Notion's native nested subpage folder hierarchy
-//! (`<Book>.md`, `<Book>/<NN> <Chapter>.md`, `<Book>/<NN> <Chapter>/<MM> <Sub>.md`),
-//! includes a `Chapters.csv` database index, writes depth-accurate relative
-//! links to `Images/*` and other pages without raw `<a id>` HTML tags, and
-//! formats formulas with Notion's `$$tex$$` KaTeX delimiters.
-
 use crate::markdown::{escape_text, link_destination, Markdown};
 use crate::pkb::obsidian::safe_note_title;
 use rknit_api::contract::{
@@ -16,7 +8,6 @@ use rknit_api::ir::{Block, Document, ImageSource, Inline, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
 use std::collections::{HashMap, HashSet};
 
-/// Renders a `Document` as a Notion-importable `.zip` archive (`Markdown & CSV`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NotionZip;
 
@@ -29,7 +20,6 @@ fn csv_escape(field: &str) -> String {
     }
 }
 
-/// Computes a POSIX relative path from the directory of `from_file` to `to_path`.
 fn relative_path(from_file: &str, to_path: &str) -> String {
     let from_dir: Vec<&str> = from_file
         .split('/')
@@ -49,7 +39,6 @@ fn relative_path(from_file: &str, to_path: &str) -> String {
     rel.join("/")
 }
 
-/// Assigns nested Notion subpage paths (`<Book>/<01 Title>.md`, `<Book>/<01 Title>/<02 Sub>.md`).
 fn assign_notion_paths(
     sections: &[Section],
     parent_dir: &str,

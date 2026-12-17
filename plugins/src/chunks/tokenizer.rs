@@ -1,51 +1,20 @@
-//! Token counting and budget-bounded string slicing without bundled
-//! vocabulary data.
-//!
-//! Core chunking talks only to `Tokenizer`. `HeuristicTokenizer` estimates
-//! token counts in pure code with zero downloads; `TiktokenTokenizer` and
-//! `HfJsonTokenizer` count with the vocabulary of a `.tiktoken` or
-//! Hugging Face `tokenizer.json` file loaded at runtime; and a foreign binding
-//! (`ffi`) can also implement `Tokenizer` directly.
-//!
-//! The loaded tokenizers apply the file's own merges, word pieces or unigram scores to text that is
-//! split approximately the way the model's reference tokenizer splits it. A count can therefore
-//! differ from the reference by a few tokens where the two split differently:
-//! - `.tiktoken` and ByteLevel BPE files share one splitter modeled on `cl100k_base`'s pattern. It
-//!   keeps a space separate from the punctuation after it, and makes none of `o200k_base`'s splits
-//!   at a change of case.
-//! - Of a `tokenizer.json`'s normalizers, only BERT's `lowercase` flag is applied: no accent
-//!   stripping, no Unicode normalization.
-//! - A Unigram (SentencePiece) model treats only spaces as word breaks: a tab or a newline is
-//!   counted as one more character.
-
 use rknit_api::contract::{decode_base64, Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// The runtime file formats the built-in tokenizer loaders read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenizerFormat {
-    /// OpenAI `.tiktoken` lines: `<base64_token_bytes> <rank>`.
     Tiktoken,
-    /// Hugging Face `tokenizer.json` (BPE, WordPiece, or Unigram).
     HuggingFaceJson,
 }
 
-/// Counts tokens and finds UTF-8 slice boundaries within a token budget.
 pub trait Tokenizer: Send + Sync {
-    /// Identifier recorded on each chunk (`"heuristic"`, `"cl100k_base"`,
-    /// `"bge-m3"`, or a custom runner's name).
     fn name(&self) -> &str;
 
-    /// Number of tokens in `text`.
     fn count(&self, text: &str) -> usize;
 
-    /// Largest UTF-8 character-boundary byte index `<= text.len()` whose
-    /// prefix `text[..end]` fits in `max_tokens`. Advances by at least one
-    /// character when `max_tokens > 0` and `text` is non-empty so splitting
-    /// always makes forward progress.
     fn prefix_within(&self, text: &str, max_tokens: usize) -> usize {
         if text.is_empty() || max_tokens == 0 {
             return 0;
@@ -59,8 +28,6 @@ pub trait Tokenizer: Send + Sync {
         }
     }
 
-    /// Smallest UTF-8 character-boundary byte index `<= text.len()` whose
-    /// suffix `text[start..]` fits in `max_tokens`.
     fn suffix_within(&self, text: &str, max_tokens: usize) -> usize {
         if text.is_empty() || max_tokens == 0 {
             return text.len();
@@ -93,10 +60,6 @@ pub trait Tokenizer: Send + Sync {
     }
 }
 
-/// Pure-code token estimator requiring zero vocabulary data.
-///
-/// Models subword splits on long identifiers, 1–3 digit numeric groupings,
-/// CJK/ideograph single-character tokens, and repeated punctuation runs.
 #[derive(Debug, Clone)]
 pub struct HeuristicTokenizer;
 
@@ -177,7 +140,6 @@ impl Tokenizer for HeuristicTokenizer {
     }
 }
 
-/// Constructs a runtime tokenizer from raw `.tiktoken` or `tokenizer.json` bytes.
 pub fn load_tokenizer(name: impl Into<String>, format: TokenizerFormat, bytes: &[u8]) -> Result<Box<dyn Tokenizer>> {
     let name = name.into();
     match format {
@@ -186,7 +148,6 @@ pub fn load_tokenizer(name: impl Into<String>, format: TokenizerFormat, bytes: &
     }
 }
 
-/// Auto-detects `HuggingFaceJson` (starts with `{`) versus `Tiktoken` lines.
 pub fn load_tokenizer_auto(name: impl Into<String>, bytes: &[u8]) -> Result<Box<dyn Tokenizer>> {
     let trimmed = bytes.iter().copied().find(|b| !b.is_ascii_whitespace());
     let format = match trimmed {
@@ -196,7 +157,6 @@ pub fn load_tokenizer_auto(name: impl Into<String>, bytes: &[u8]) -> Result<Box<
     load_tokenizer(name, format, bytes)
 }
 
-/// Standard byte-pair merge count over a single pre-tokenized piece.
 fn bpe_piece_count(piece: &[u8], ranks: &HashMap<Vec<u8>, u32>) -> usize {
     if piece.is_empty() {
         return 0;
@@ -231,8 +191,6 @@ fn bpe_piece_count(piece: &[u8], ranks: &HashMap<Vec<u8>, u32>) -> usize {
     parts.len()
 }
 
-/// Splits `text` into `cl100k_base`-style pre-tokenization spans (returning
-/// `(start_byte, end_byte)` ranges covering `text` in order) without regex lookahead.
 fn tiktoken_pieces(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let bytes = text.as_bytes();
@@ -345,7 +303,6 @@ fn tiktoken_pieces(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-/// Runtime `.tiktoken` BPE tokenizer (`cl100k_base`, `o200k_base`, or custom `.tiktoken`).
 pub struct TiktokenTokenizer {
     name: String,
     ranks: HashMap<Vec<u8>, u32>,
@@ -427,8 +384,6 @@ impl Tokenizer for TiktokenTokenizer {
     }
 }
 
-/// Largest UTF-8 character-boundary byte index whose prefix `text[..end]`
-/// fits in `max_tokens` by `count`; `0` when not even the first character does.
 fn longest_prefix_within(text: &str, max_tokens: usize, count: impl Fn(&str) -> usize) -> usize {
     if text.is_empty() || max_tokens == 0 {
         return 0;
@@ -456,7 +411,6 @@ fn longest_prefix_within(text: &str, max_tokens: usize, count: impl Fn(&str) -> 
     best
 }
 
-/// GPT-2 ByteLevel byte-to-unicode mapping used by Hugging Face ByteLevel BPE tokenizers.
 fn gpt2_byte_to_char() -> [char; 256] {
     let mut table = ['\0'; 256];
     let mut n = 0u32;
@@ -498,7 +452,6 @@ enum HfModel {
     },
 }
 
-/// Runtime Hugging Face `tokenizer.json` runner supporting BPE, WordPiece, and Unigram models.
 pub struct HfJsonTokenizer {
     name: String,
     lowercase: bool,

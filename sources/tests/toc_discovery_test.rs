@@ -1,5 +1,3 @@
-//! Runs table-of-contents discovery over the test sites.
-
 #[path = "../../fixtures/test_sites.rs"]
 #[allow(dead_code)]
 mod test_sites;
@@ -15,8 +13,6 @@ fn handbook(page: &str) -> String {
     format!("{}{}", HANDBOOK_URL, page)
 }
 
-/// Returns every URL a page links to on its own site, excluding its own
-/// anchors: the content of a table of contents made from the whole page.
 fn site_links(html: &str, page_url: &str) -> HashSet<String> {
     let page = url::Url::parse(page_url).unwrap();
     kuchikikiki::parse_html()

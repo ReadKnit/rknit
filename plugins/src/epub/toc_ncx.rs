@@ -2,8 +2,6 @@ use super::{chapter_rel_path, section_label};
 use crate::html::escaped;
 use rknit_api::ir::{Document, Section};
 
-/// Returns the nav points of `sections`, numbered in reading order starting from `order`, and their
-/// greatest depth.
 fn nav_points(sections: &[Section], depth: u8, order: &mut u16) -> (String, u8) {
     let mut out = String::new();
     let mut deepest = depth;
@@ -34,8 +32,6 @@ fn nav_points(sections: &[Section], depth: u8, order: &mut u16) -> (String, u8) 
     (out, deepest)
 }
 
-/// Returns the table of contents that reading systems older than EPUB 3 show: the sections, with
-/// their nesting.
 pub(crate) fn toc_ncx(document: &Document) -> String {
     let (nav_map_items, depth) = nav_points(&document.sections, 1, &mut 1);
     format!(

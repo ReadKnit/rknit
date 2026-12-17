@@ -1,18 +1,9 @@
-//! Native messaging host installer. A browser launches a native messaging host
-//! from its per-user manifest directory, restricted to the extension IDs
-//! listed in the manifest. Because manifests cannot pass command-line
-//! arguments directly, this installer writes a wrapper script alongside the
-//! manifest that invokes `rknit` with `browser-host`.
-
 use rknit_core::contract::{Error, Result};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-/// The name the extension uses to request the host from the browser.
 pub const HOST_NAME: &str = "org.readknit.library";
 
-/// Returns the per-user native messaging hosts directory for `browser`
-/// (`chrome`, `chromium`, `edge`, or `brave`) on macOS and Linux.
 pub fn hosts_folder(browser: &str) -> Result<PathBuf> {
     let (mac, linux) = match browser {
         "chrome" => ("Google/Chrome", "google-chrome"),
@@ -44,20 +35,14 @@ pub fn hosts_folder(browser: &str) -> Result<PathBuf> {
     Ok(Path::new(&browsers).join("NativeMessagingHosts"))
 }
 
-/// Quotes `text` as a single word of a shell script.
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// Returns whether `id` is a valid Chromium extension ID (32 lowercase letters `a`–`p`).
 fn is_extension_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|letter| (b'a'..=b'p').contains(&letter))
 }
 
-/// Installs the native messaging host in `folder` for the given `extensions`.
-/// Writes a wrapper script that invokes `program` (`rknit`) with
-/// `browser-host`, along with the browser manifest pointing to that script.
-/// Reinstalling overwrites any previous installation. Returns the manifest path.
 pub fn install(folder: &Path, program: &Path, extensions: &[String]) -> Result<PathBuf> {
     if let Some(other) = extensions.iter().find(|id| !is_extension_id(id)) {
         return Err(Error::new(format!(
