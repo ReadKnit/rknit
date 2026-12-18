@@ -25,14 +25,7 @@ target="${CARGO_TARGET_DIR:-$root/target}"
 wasm-bindgen --target web --out-dir "$generated" "$target/wasm32-unknown-unknown/$build/rknit_wasm.wasm"
 echo "Built ReadKnit's WebAssembly module and bindings into $generated"
 
-chrome="${READKNIT_CHROME_DIR:-${root}/../chrome-extension}"
-if [ "$profile" = debug ]; then
-  if [ -d "$chrome/extension" ]; then
-    mkdir -p "$chrome/extension/engine/generated"
-    cp "$generated/rknit_wasm.js" "$generated/rknit_wasm_bg.wasm" "$chrome/extension/engine/generated/"
-  fi
-  exit 0
-fi
+if [ "$profile" = debug ]; then exit 0; fi
 
 "$root/bindings/third_party.sh" bindings/wasm wasm32-unknown-unknown "$generated/THIRD-PARTY-LICENSES.md"
 if [ "$profile" = browser ]; then exit 0; fi
@@ -60,9 +53,3 @@ EOF
 mkdir -p "${root}/dist"
 (cd "${root}/dist" && npm pack --silent "${package}" > /dev/null)
 echo "Packed dist/rknit-wasm-${version}.tgz"
-
-if [ -d "$chrome/extension" ]; then
-  mkdir -p "$chrome/extension/engine/generated"
-  cp "$package/rknit_wasm.js" "$package/rknit_wasm_bg.wasm" "$package/THIRD-PARTY-LICENSES.md" "$chrome/extension/engine/generated/"
-  echo "Installed rknit-wasm $version into $chrome"
-fi

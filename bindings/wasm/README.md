@@ -17,7 +17,15 @@ Every call except `Library.open` blocks synchronously and should run inside a de
 
 ## Build and Test
 
-Build with `scripts/build_wasm.sh` from the repository root. Install the `wasm32-unknown-unknown` target, LLVM, `cargo-about` 0.8.4, npm, and the `wasm-bindgen-cli` version matching `Cargo.lock`. Use `scripts/build_wasm.sh browser` to build the optimized browser files and notices in `bindings/wasm/generated/` without packing an npm archive or changing another checkout.
+Run `scripts/build_wasm.sh` from the repository root. Install the `wasm32-unknown-unknown` target, LLVM and the `wasm-bindgen-cli` version matching `Cargo.lock`. Optimized builds also require `cargo-about` 0.8.4. Packaging requires npm.
+
+All profiles write to `bindings/wasm/generated/` in this checkout.
+
+| Profile | Output |
+| --- | --- |
+| `debug` | Debug WebAssembly module and JavaScript bindings |
+| `browser` | Optimized module, bindings and third-party notices |
+| `release` (default) | Same optimized files plus an npm archive in `dist/` |
 
 Run the binding tests in Node.
 

@@ -45,7 +45,7 @@ if [ "${replace}" -eq 1 ]; then
 fi
 gh release create "${tag}" "dist/rknit-wasm-${version}.tgz" --repo "${repository}" \
   --target "${commit}" --title "${tag}" \
-  --notes "ReadKnit ${version}. \`rknit-wasm-${version}.tgz\` is the WebAssembly engine npm package for the Chrome extension."
+  --notes "ReadKnit ${version}. \`rknit-wasm-${version}.tgz\` contains the WebAssembly engine and JavaScript bindings."
 echo "Released ${tag} on ${repository} at ${commit}"
 
 if curl --silent --fail --output /dev/null -A "rknit-release" "https://crates.io/api/v1/crates/rknit/${version}"; then
@@ -56,9 +56,4 @@ else
   git clone --quiet --depth 1 --branch "${tag}" "https://github.com/${repository}" "${checkout}/rknit"
   (cd "${checkout}/rknit" && cargo publish --workspace)
   echo "Published workspace crates at version ${version}"
-fi
-
-chrome="${READKNIT_CHROME_DIR:-${root}/../chrome-extension}"
-if [ -f "$chrome/engine.ref" ]; then
-  echo "To update Chrome, pin $commit in $chrome/engine.ref and run scripts/fetch_engine.sh there."
 fi
