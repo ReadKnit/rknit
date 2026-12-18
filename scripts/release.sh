@@ -47,13 +47,3 @@ gh release create "${tag}" "dist/rknit-wasm-${version}.tgz" --repo "${repository
   --target "${commit}" --title "${tag}" \
   --notes "ReadKnit ${version}. \`rknit-wasm-${version}.tgz\` contains the WebAssembly engine and JavaScript bindings."
 echo "Released ${tag} on ${repository} at ${commit}"
-
-if curl --silent --fail --output /dev/null -A "rknit-release" "https://crates.io/api/v1/crates/rknit/${version}"; then
-  echo "Crates version ${version} is already published on crates.io"
-else
-  checkout=$(mktemp -d)
-  trap 'rm -rf "${checkout}"' EXIT
-  git clone --quiet --depth 1 --branch "${tag}" "https://github.com/${repository}" "${checkout}/rknit"
-  (cd "${checkout}/rknit" && cargo publish --workspace)
-  echo "Published workspace crates at version ${version}"
-fi
