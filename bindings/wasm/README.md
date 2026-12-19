@@ -17,6 +17,8 @@ Every call except `Library.open` blocks synchronously and should run inside a de
 
 `discoverPages` takes the same arguments as `discoverToc` and returns a single chapter tree with duplicate addresses removed. Save `toc: "merged"` to repeat that discovery with `pagesAgain` or `pagesUnasked`. Supply the selected discovered addresses in `toc_pages` to detect a scan that loses every selected chapter.
 
+`PageLoader.page(url, chapter)` can return a string or `{ text, url }` with the final response URL after redirects. The second argument is true for chapter downloads and false for discovery.
+
 ## Build and Test
 
 Run `scripts/build_wasm.sh` from the repository root. Install the `wasm32-unknown-unknown` target, LLVM and the `wasm-bindgen-cli` version matching `Cargo.lock`. Optimized builds also require `cargo-about` 0.8.4. Packaging requires npm.

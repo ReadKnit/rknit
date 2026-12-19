@@ -244,6 +244,29 @@ test('standalone reads can be stored as new documents, replacements, or missing-
   assert.throws(() => library.store(nothing, { details: { title: 'Nothing' } }), /None of the pages could be read/);
 });
 
+test('redirected chapter images use the final URL while refetch keeps the saved address', () => {
+  const saved = savedHandbook();
+  const address = 'https://handbook.example/old';
+  const final = HANDBOOK + CHAPTERS[1];
+  const fetched = [];
+  const loader = {
+    page(url, chapter) {
+      if (!chapter) return saved.page(url);
+      assert.equal(url, address);
+      return { text: saved.page(final), url: final };
+    },
+    file(url) {
+      fetched.push(url);
+      return saved.file(url);
+    },
+  };
+  const source = JSON.stringify({ address, toc: 'links', links: [{ url: address }] });
+  const document = readPagesAgain(source, loader, observer());
+  assert.equal(document.sections[0].attribution.source, address);
+  assert.ok(fetched.includes(HANDBOOK + 'img/tally04-01.svg'));
+  assert.deepEqual(document.missing, []);
+});
+
 test('incremental readSoFar snapshots can be stored and later replaced by the completed read', () => {
   const library = Library.inMemory();
   const urls = CHAPTERS.slice(0, 3).map((chapter) => ({ url: HANDBOOK + chapter }));

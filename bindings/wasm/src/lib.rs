@@ -28,7 +28,7 @@ export interface Courtesy {
 }
 
 export interface PageLoader {
-  page(url: string): string;
+  page(url: string, chapter: boolean): string | { text: string; url: string };
   file(url: string): Uint8Array;
   willDownload?(urls: string[]): void;
   hold?(site: string, seconds?: number): void;
@@ -151,7 +151,7 @@ extern "C" {
     pub type PageLoader;
 
     #[wasm_bindgen(method, catch)]
-    fn page(this: &PageLoader, url: &str) -> std::result::Result<String, JsValue>;
+    fn page(this: &PageLoader, url: &str, chapter: bool) -> std::result::Result<JsValue, JsValue>;
 
     #[wasm_bindgen(method, catch)]
     fn file(this: &PageLoader, url: &str) -> std::result::Result<Vec<u8>, JsValue>;
@@ -246,9 +246,35 @@ struct Loader(PageLoader);
 unsafe impl Send for Loader {}
 unsafe impl Sync for Loader {}
 
+impl Loader {
+    fn page(&self, url: &str, chapter: bool) -> Result<(String, String)> {
+        #[derive(Deserialize)]
+        struct Page {
+            text: String,
+            url: String,
+        }
+
+        let response = self.0.page(url, chapter).map_err(caught)?;
+        if let Some(text) = response.as_string() {
+            return Ok((text, url.to_string()));
+        }
+        let page: Page = serde_wasm_bindgen::from_value(response)
+            .map_err(|error| Error::new(format!("Invalid page response for {url}: {error}")))?;
+        Ok((page.text, page.url))
+    }
+}
+
 impl Downloader for Loader {
     fn download_url_content_as_string(&self, url: &str) -> Result<String> {
-        self.0.page(url).map_err(caught)
+        self.download_page(url).map(|(text, _)| text)
+    }
+
+    fn download_page(&self, url: &str) -> Result<(String, String)> {
+        self.page(url, false)
+    }
+
+    fn download_chapter(&self, url: &str) -> Result<(String, String)> {
+        self.page(url, true)
     }
 
     fn download_url_content(&self, url: &str) -> Result<Vec<u8>> {
