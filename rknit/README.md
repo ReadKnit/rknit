@@ -74,7 +74,7 @@ On macOS or Linux, run `rknit share --extension ID` with the ID shown in the ext
 }
 ```
 
-Chrome also offers `list_collections` with no arguments. Each result contains a collection name (`name`) and its shared book IDs (`document_ids`). Collections without shared books are omitted.
+Chrome also offers `list_collections` with no arguments. Each result contains a collection name (`name`) and its shared book IDs (`document_ids`). Collections without shared books are omitted. Pass the exact name to `search`, for example `{"query":"climate","collection":"Research","limit":5}`. The limit applies after filtering. Omit `collection` to search all shared books.
 
 Chrome answers each request while the browser is running and sharing is enabled. Local processes running under your account can use enabled tools on the selected books while sharing is on. The native host relays requests over a private Unix socket. Books stay in Chrome. Disabling access stops new reads. A disconnected profile returns an error and never falls back to a file.
 

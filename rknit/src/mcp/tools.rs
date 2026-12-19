@@ -29,6 +29,11 @@ pub struct Search {
         \"PyTorch\"). Terms shorter than three characters are ignored."
     )]
     pub query: String,
+    #[schemars(
+        description = "Chrome only. Exact collection name from list_collections. Omit to search all shared books."
+    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
     #[schemars(description = "Maximum number of matching sections to return (default: 20).")]
     pub limit: Option<u32>,
 }
@@ -102,7 +107,10 @@ impl Source {
                         return Ok(project(&query, summary));
                     }
                     Query::Search(search) => {
-                        return Ok(json!(library.search(&search.query, search.limit.unwrap_or(20))?))
+                        if search.collection.is_some() {
+                            return Err(Error::new("Collection search requires Chrome"));
+                        }
+                        return Ok(json!(library.search(&search.query, search.limit.unwrap_or(20))?));
                     }
                     Query::ReadSection(read) => library.section(read.id, read.section)?,
                 }

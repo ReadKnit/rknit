@@ -75,6 +75,12 @@ pub fn request(profile: Option<&str>, query: &Query) -> Result<Value> {
     if let Some(message) = answer["error"].as_str() {
         return Err(Error::new(message));
     }
+    // Older hosts and extensions may silently drop unknown search parameters.
+    if query["collection"] != answer["collection"] {
+        return Err(Error::new(
+            "Update the Chrome extension and restart sharing for collection search",
+        ));
+    }
     answer.get("result").cloned().ok_or_else(|| invalid("missing result"))
 }
 

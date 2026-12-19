@@ -81,7 +81,7 @@ impl ReadKnit {
     }
 
     #[tool(
-        description = "Search across all books in the library for sections containing every word in `query`.\n\
+        description = "Search shared books for sections containing every word in `query`, optionally within one Chrome collection.\n\
         Matching is case- and accent-insensitive substring search (\"torch\" matches \"PyTorch\");\n\
         words shorter than three characters are ignored.\n\
         Returns up to `limit` hits (default 20), prioritizing title matches over body-only matches\n\

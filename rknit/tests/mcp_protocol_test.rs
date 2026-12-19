@@ -109,3 +109,17 @@ fn an_engine_error_is_the_tools_answer_with_its_cause_and_code() {
         json!({ "cause": "The library has no document 7", "code": "unspecified" })
     );
 }
+
+#[test]
+fn file_search_rejects_collection_instead_of_searching_every_book() {
+    let mut client = Client::start();
+    let answer = client.ask(
+        "tools/call",
+        json!({ "name": "search", "arguments": { "query": "apple", "collection": "Research" } }),
+    );
+    assert_eq!(answer["isError"], true);
+    assert!(answer["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("requires Chrome"));
+}
