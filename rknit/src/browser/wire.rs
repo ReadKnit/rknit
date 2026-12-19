@@ -13,10 +13,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_QUERY: usize = 512 * 1024;
 const OFFLINE: &str = "Open Chrome and enable ReadKnit in Settings → MCP for this profile.";
 
-fn socket(profile: &str) -> Result<PathBuf> {
-    if profile.len() != 32 || !profile.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(Error::new("Invalid Chrome profile ID"));
-    }
+fn socket(profile: Option<&str>) -> Result<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| Error::new("HOME is unset"))?);
     let dir = home.join(".readknit-mcp");
     match DirBuilder::new().mode(0o700).create(&dir) {
@@ -26,6 +23,17 @@ fn socket(profile: &str) -> Result<PathBuf> {
     let meta = dir.symlink_metadata()?;
     if !meta.is_dir() || meta.mode() & 0o077 != 0 || meta.uid() != home.metadata()?.uid() {
         return Err(Error::new("The MCP socket directory must be private to your account"));
+    }
+    let saved;
+    let profile = match profile {
+        Some(id) => id,
+        None => {
+            saved = fs::read_link(dir.join("default")).map_err(|_| Error::new(OFFLINE))?;
+            saved.to_str().unwrap_or_default()
+        }
+    };
+    if profile.len() != 32 || !profile.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::new("Invalid Chrome profile ID"));
     }
     Ok(dir.join(profile))
 }
@@ -54,7 +62,7 @@ fn write(out: &mut dyn Write, message: &Value) -> Result<()> {
     Ok(())
 }
 
-pub fn request(profile: &str, query: &Query) -> Result<Value> {
+pub fn request(profile: Option<&str>, query: &Query) -> Result<Value> {
     let mut client = UnixStream::connect(socket(profile)?).map_err(|_| Error::new(OFFLINE))?;
     client.set_read_timeout(Some(TIMEOUT))?;
     client.set_write_timeout(Some(TIMEOUT))?;
@@ -86,7 +94,8 @@ fn relay(mut client: UnixStream, id: u64, replies: &mpsc::Receiver<Value>) -> Re
 pub fn serve() -> Result<()> {
     let mut input = std::io::stdin().lock();
     let hello = read(&mut input, 1024)?;
-    let path = socket(hello["profile"].as_str().unwrap_or_default())?;
+    let profile = hello["profile"].as_str().unwrap_or_default();
+    let path = socket(Some(profile))?;
     if path.symlink_metadata().is_ok_and(|meta| meta.file_type().is_socket())
         && matches!(UnixStream::connect(&path), Err(e) if e.kind() == ErrorKind::ConnectionRefused)
     {
@@ -102,7 +111,17 @@ pub fn serve() -> Result<()> {
             }
         }
     });
-    write(&mut std::io::stdout(), &json!({ "ready": true }))?;
+    let mut ready = json!({ "ready": true });
+    // Only an actual sharing session can claim the default. Never redirect
+    // existing clients when another profile starts or the first goes offline.
+    if hello["remember"] == true {
+        let default = path.with_file_name("default");
+        ready["defaultProfile"] = json!(
+            std::os::unix::fs::symlink(profile, &default).is_ok()
+                || fs::read_link(default).is_ok_and(|target| target.to_str() == Some(profile))
+        );
+    }
+    write(&mut std::io::stdout(), &ready)?;
     while let Ok(response) = read(&mut input, 64 * 1024 * 1024) {
         if send.send(response).is_err() {
             break;

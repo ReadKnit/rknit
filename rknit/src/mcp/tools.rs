@@ -36,36 +36,70 @@ pub struct Search {
 #[derive(Clone)]
 pub enum Source {
     File(String),
-    Chrome(String),
+    Chrome(Option<String>),
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum Query {
+    ListCollections,
     ListDocuments,
     GetDocument(Book),
     ReadSection(SectionOfBook),
     Search(Search),
 }
 
+// Keep the same public shape for files and older Chrome hosts.
+fn project(query: &Query, mut value: Value) -> Value {
+    fn compact(book: &mut Value, detail: bool) {
+        if let Some(fields) = book.as_object_mut() {
+            fields.retain(|key, value| {
+                matches!(key.as_str(), "id" | "title" | "section_count")
+                    || (key == "author" && value != "")
+                    || (detail && key == "sections")
+                    || (detail
+                        && matches!(
+                            key.as_str(),
+                            "publisher" | "description" | "lang_code" | "missing" | "reserved"
+                        )
+                        && value != ""
+                        && !value.as_array().is_some_and(Vec::is_empty))
+            });
+        }
+    }
+    match query {
+        Query::ListDocuments => {
+            if let Some(books) = value.as_array_mut() {
+                for book in books {
+                    compact(book, false);
+                }
+            }
+        }
+        Query::GetDocument(_) => compact(&mut value, true),
+        _ => {}
+    }
+    value
+}
+
 impl Source {
     pub fn read(&self, query: Query) -> Result<Value> {
         let section: Section = match self {
             Self::Chrome(id) => {
-                let answer = crate::browser::request(id, &query)?;
+                let answer = crate::browser::request(id.as_deref(), &query)?;
                 if !matches!(query, Query::ReadSection(_)) {
-                    return Ok(answer);
+                    return Ok(project(&query, answer));
                 }
                 serde_json::from_value(answer).map_err(|e| Error::new(e.to_string()))?
             }
             Self::File(path) => {
                 let library = Library::open_mcp(path)?;
                 match query {
-                    Query::ListDocuments => return Ok(json!(library.documents()?)),
-                    Query::GetDocument(book) => {
+                    Query::ListCollections => return Err(Error::new("Collections require Chrome")),
+                    Query::ListDocuments => return Ok(project(&query, json!(library.documents()?))),
+                    Query::GetDocument(ref book) => {
                         let mut summary = json!(library.summary(book.id)?);
                         summary["sections"] = json!(library.outline(book.id)?.sections);
-                        return Ok(summary);
+                        return Ok(project(&query, summary));
                     }
                     Query::Search(search) => {
                         return Ok(json!(library.search(&search.query, search.limit.unwrap_or(20))?))

@@ -4,7 +4,8 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 
-const INSTRUCTIONS: &str = "Read books without modifying them. Use list_documents to find book IDs, get_document for outlines, search for matches and read_section for Markdown.";
+const INSTRUCTIONS: &str =
+    "Use list_documents to find book IDs, get_document for outlines, search for matches and read_section for Markdown.";
 
 pub struct ReadKnit {
     source: Source,
@@ -15,10 +16,11 @@ type Answer = Result<CallToolResult, ErrorData>;
 
 impl ReadKnit {
     pub fn new(source: Source) -> Self {
-        Self {
-            source,
-            tool_router: Self::tool_router(),
+        let mut tool_router = Self::tool_router();
+        if matches!(source, Source::File(_)) {
+            tool_router.remove_route("list_collections");
         }
+        Self { source, tool_router }
     }
 
     async fn query(&self, query: Query) -> Answer {
@@ -39,11 +41,15 @@ impl ReadKnit {
 #[tool_router]
 impl ReadKnit {
     #[tool(
-        description = "List all books in the library, newest first.\n\
-        Returns each book's `id`, `title`, `author`, `publisher`, `description`, `lang_code`,\n\
-        `section_count`, `created_at` (Unix timestamp in seconds), `source`, `missing` items from\n\
-        the last fetch, and `reserved` sites that declared AI or data-mining reservations.\n\
-        Next, call `get_document` with a book's `id` to inspect its outline.",
+        description = "List named Chrome collections with shared books. Each has a name and document_ids for get_document.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_collections(&self) -> Answer {
+        self.query(Query::ListCollections).await
+    }
+
+    #[tool(
+        description = "List shared books newest first with id, title, section_count and author when available.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_documents(&self) -> Answer {
@@ -51,7 +57,7 @@ impl ReadKnit {
     }
 
     #[tool(
-        description = "Return a book's metadata (the same fields as `list_documents`) together with its nested\n\
+        description = "Return a book's metadata, any missing pages and site reservations, and its nested\n\
         `sections` outline. Each section includes `title`, `source_url`, `display_order` (1-based\n\
         index in reading order), and nested `sections`. Section content is omitted; call\n\
         `read_section` with the book's `id` and a section's `display_order` to read it.",

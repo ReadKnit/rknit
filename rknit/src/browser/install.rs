@@ -75,7 +75,7 @@ pub fn install(folder: &Path, program: &Path, extensions: &[String]) -> Result<P
             "{:#}\n",
             json!({
                 "name": HOST_NAME,
-                "description": "ReadKnit read-only MCP bridge",
+                "description": "ReadKnit MCP bridge",
                 "path": script,
                 "type": "stdio",
                 "allowed_origins": origins,

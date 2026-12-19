@@ -85,9 +85,23 @@ fn only_requested_reads_reach_chrome_and_disconnect_does_not_fall_back() {
         );
         assert_eq!(next()["result"]["content"][0]["text"], format!("# Chapter {id}\n\n"));
     }
+    call(5, "list_documents");
+    let asked = receive(&mut output);
+    assert_eq!(asked["query"], json!({"method":"list_documents"}));
+    send(
+        &mut input,
+        json!({"id":asked["id"], "result":[{
+            "id":7,"title":"Book","section_count":1,"author":"","source":"large","favicon":"data:image/png"
+        }]}),
+    );
+    let listed = next();
+    assert_eq!(
+        serde_json::from_str::<Value>(listed["result"]["content"][0]["text"].as_str().unwrap()).unwrap(),
+        json!([{"id":7,"title":"Book","section_count":1}])
+    );
     drop(input);
     assert!(host.wait().unwrap().success());
-    call(5, "list_documents");
+    call(6, "list_documents");
     assert_eq!(next()["result"]["isError"], true);
     assert!(!home.join("unused.sqlite").exists());
     server.kill().unwrap();

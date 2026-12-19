@@ -208,11 +208,11 @@ enum Command {
             long,
             value_name = "PROFILE",
             conflicts_with = "library",
-            help = "Query a running Chrome profile using the ID shown in Settings → MCP"
+            help = "Query the first shared Chrome profile or specify its profile ID"
         )]
-        chrome: Option<String>,
+        chrome: Option<Option<String>>,
     },
-    #[command(about = "Install the browser bridge for read-only MCP access on macOS or Linux")]
+    #[command(about = "Install the browser bridge for MCP access on macOS or Linux")]
     Share {
         #[arg(
             long = "extension",

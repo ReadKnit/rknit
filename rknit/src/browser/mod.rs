@@ -13,6 +13,6 @@ pub fn serve() -> rknit_core::contract::Result<()> {
 }
 
 #[cfg(not(unix))]
-pub fn request(_: &str, _: &crate::mcp::Query) -> rknit_core::contract::Result<serde_json::Value> {
+pub fn request(_: Option<&str>, _: &crate::mcp::Query) -> rknit_core::contract::Result<serde_json::Value> {
     serve().map(|_| serde_json::Value::Null)
 }

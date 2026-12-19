@@ -57,24 +57,26 @@ Command output is printed to `stdout` (pass `--json` for structured JSON), and f
 
 ## MCP Server (`rknit mcp`)
 
-The server exposes four read-only tools over stdio. Use `list_documents` to find book IDs, `get_document` for a nested outline, `read_section` for one section as Markdown, and `search` for ranked matches. Fetch, edit, delete, retry and export remain CLI commands.
+Use `list_documents` for IDs, titles, section counts and available authors, `get_document` for a nested outline, `read_section` for one section as Markdown, and `search` for ranked matches. Fetch, edit, delete, retry and export remain CLI commands.
 
 ### Chrome library
 
-On macOS or Linux, run `rknit share --extension ID` with the ID shown in the extension’s **Settings → MCP**. Enable read-only access there. Use the profile ID in the displayed command to configure your client.
+On macOS or Linux, run `rknit share --extension ID` with the ID shown in the extension’s **Settings → MCP**. Enable sharing there and choose books and tools. Use the displayed command to configure your client. The first shared profile is remembered. For another profile, append its ID after `--chrome`.
 
 ```json
 {
   "mcpServers": {
     "readknit": {
       "command": "rknit",
-      "args": ["mcp", "--chrome", "PROFILE"]
+      "args": ["mcp", "--chrome"]
     }
   }
 }
 ```
 
-Chrome answers each request while the browser is running and sharing is enabled. Local processes running under your account can read all books in that profile while sharing is on. The native host relays requests over a private Unix socket. Books stay in Chrome. Disabling access stops new reads. A disconnected profile returns an error and never falls back to a file.
+Chrome also offers `list_collections` with no arguments. Each result contains a collection name (`name`) and its shared book IDs (`document_ids`). Collections without shared books are omitted.
+
+Chrome answers each request while the browser is running and sharing is enabled. Local processes running under your account can use enabled tools on the selected books while sharing is on. The native host relays requests over a private Unix socket. Books stay in Chrome. Disabling access stops new reads. A disconnected profile returns an error and never falls back to a file.
 
 ### Local file
 
