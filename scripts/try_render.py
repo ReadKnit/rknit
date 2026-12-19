@@ -40,6 +40,17 @@ class Book(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"<p>This is not a chapter.</p>")
             return
+        if self.path == "/old":
+            self.send_response(302)
+            self.send_header("Location", "/book/new")
+            self.end_headers()
+            return
+        if self.path in ("/book/new", "/plain"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; name=html" if self.path == "/plain" else "text/html")
+            self.end_headers()
+            self.wfile.write(b'<article><p>Read the <a href="next.html">next chapter</a> for more information.</p></article>')
+            return
         if self.path == "/book":
             self.send_response(302)
             self.send_header("Location", "/book/")
@@ -79,6 +90,11 @@ def compare(binary, directory, origin):
     def run(*args):
         return subprocess.check_output([*cli, *args], text=True, timeout=45).strip()
 
+    for flags in ([], ["--render"]):
+        redirected = run("fetch", "--strict", *flags, origin + "/old")
+        assert origin + "/book/next.html" in run("read", redirected, "1")
+    plain = subprocess.run([*cli, "fetch", "--strict", origin + "/plain"], capture_output=True, text=True, timeout=45)
+    assert plain.returncode != 0 and "not a web page" in plain.stderr, plain.stderr
     print("HTTP contents", run("toc", "--json", url), flush=True)
     book = run("fetch", "--strict", url + "/1")
     plain = run("read", book, "1")

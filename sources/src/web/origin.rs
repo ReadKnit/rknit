@@ -1,6 +1,6 @@
 use super::dom::parse_html_document;
 use super::robots::Robots;
-use super::toc_discovery::{discover_toc_at, links_in_html, TocCandidate};
+use super::toc_discovery::{discover_toc_at, links_in_html, TocCandidate, TocSource};
 use super::{Downloader, UrlDesc, WebSource};
 use rknit_api::contract::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -25,11 +25,20 @@ pub struct Origin {
     pub toc: String,
     #[serde(default)]
     pub toc_label: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toc_pages: Vec<String>,
 }
 
 impl Origin {
     pub fn found(address: &str, candidate: &TocCandidate) -> Origin {
+        // Feeds and sitemaps can rotate their entire contents between reads.
+        let mut toc_pages = Vec::new();
+        if matches!(candidate.source, TocSource::Navigation | TocSource::ArticleList) {
+            toc_pages.extend(addresses(&candidate.urls).into_iter().map(str::to_owned));
+            toc_pages.sort_unstable();
+        }
         Origin {
+            toc_pages,
             address: address.to_string(),
             toc: candidate.source.name(),
             toc_label: candidate.label.clone(),
@@ -110,6 +119,7 @@ impl Origin {
     }
 
     pub fn source(&self, downloader: Arc<dyn Downloader>) -> Result<WebSource> {
+        let downloader = super::Retrying::for_discovery(downloader);
         Ok(self.source_of(&self.pages(downloader.as_ref())?, downloader))
     }
 
@@ -139,9 +149,6 @@ impl Origin {
     fn table_of_contents(&self, downloader: &dyn Downloader) -> Result<Vec<UrlDesc>> {
         let mut candidates = discover_toc_at(&self.address, downloader)?;
         candidates.retain(|candidate| candidate.source.name() == self.toc);
-        let same_label = candidates
-            .iter()
-            .position(|candidate| candidate.label == self.toc_label);
         if candidates.is_empty() {
             let message = if self.toc_label.is_empty() {
                 format!("{} has no '{}' table of contents", self.address, self.toc)
@@ -153,7 +160,33 @@ impl Origin {
             };
             return Err(Error::new(message));
         }
-        Ok(candidates.swap_remove(same_label.unwrap_or(0)).urls)
+        let ambiguous = || {
+            Error::new(format!(
+                "Cannot identify the saved table of contents at {}. Check the available tables and fetch a new book.",
+                self.address
+            ))
+        };
+        if self.toc_pages.is_empty() {
+            if candidates.iter().any(|candidate| candidate.label == self.toc_label) {
+                candidates.retain(|candidate| candidate.label == self.toc_label);
+            }
+        } else {
+            let saved: HashSet<_> = self.toc_pages.iter().map(String::as_str).collect();
+            let score = |candidate: &TocCandidate| {
+                let pages = addresses(&candidate.urls);
+                let shared = saved.intersection(&pages).count();
+                (shared, pages == saved, candidate.label == self.toc_label)
+            };
+            let best = candidates.iter().map(score).max().ok_or_else(ambiguous)?;
+            if best.0 == 0 {
+                return Err(ambiguous());
+            }
+            candidates.retain(|candidate| score(candidate) == best);
+        }
+        if candidates.len() != 1 {
+            return Err(ambiguous());
+        }
+        Ok(candidates.remove(0).urls)
     }
 }
 

@@ -9,7 +9,7 @@ use clap::{Args, Parser, Subcommand};
 use rknit_core::contract::{Disk, Error, Following, Output, ProgressTracker, Rendering, Result};
 use rknit_core::ir::{Details, Missing, MissingKind};
 use rknit_core::web::toc_discovery::{discover_toc_at, TocSource};
-use rknit_core::web::{DefaultDownloader, Downloader, Origin, UrlDesc, WebSource};
+use rknit_core::web::{DefaultDownloader, Downloader, Origin, Retrying, UrlDesc, WebSource};
 use rknit_core::{FetchInto, Library, OutlineSection};
 use rknit_plugins::chunks::{
     load_spec_uncached, tokenizer_presets, ChunkConfig, HeuristicTokenizer, Tokenizer, TokenizerCache,
@@ -78,6 +78,10 @@ impl Downloader for Debugging {
 
     fn download_html(&self, url: &str) -> Result<String> {
         self.inner.download_html(url)
+    }
+
+    fn download_chapter(&self, url: &str) -> Result<(String, String)> {
+        self.inner.download_chapter(url)
     }
 
     fn is_html_url(&self, url: &str) -> Result<bool> {
@@ -462,6 +466,7 @@ fn run(cli: Cli, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result
     let open = || Library::open(&library_path()?);
     match command {
         Command::Toc { url, pages, json, .. } => {
+            let downloader = Retrying::for_discovery(downloader);
             let candidates = discover_toc_at(&url, downloader.as_ref())?;
             if json {
                 writeln!(out, "{:#}", json!(candidates))?;
@@ -643,6 +648,7 @@ fn followed<T>(strict: bool, read: impl FnOnce(&Arc<dyn ProgressTracker>) -> Res
 }
 
 fn fetch_book(fetch: Fetch, library: &mut Library, downloader: Arc<dyn Downloader>, out: &mut dyn Write) -> Result<()> {
+    let downloader = Retrying::for_discovery(downloader);
     let (origin, listed) = match fetch.toc {
         None => {
             let links: Vec<UrlDesc> = fetch

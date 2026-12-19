@@ -92,12 +92,16 @@ pub fn download_page(url: &str) -> Result<(String, String)> {
     Ok((html, address))
 }
 
-pub fn download_html(url: &str) -> Result<String> {
+pub fn download_chapter(url: &str) -> Result<(String, String)> {
     let response = send(client().get(url), url, "getting content of", "downloading content of")?;
     if !is_html(&response) {
         return Err(Error::new(format!("{url} is not a web page")));
     }
-    response.text().map_err(|e| cut_short(url, e))
+    let address = response.url().to_string();
+    response
+        .text()
+        .map(|html| (html, address))
+        .map_err(|e| cut_short(url, e))
 }
 
 pub fn is_html_url(url: &str) -> Result<bool> {
@@ -111,12 +115,25 @@ fn is_html(response: &Response) -> bool {
         .headers()
         .get(CONTENT_TYPE)
         .and_then(|content_type| content_type.to_str().ok())
-        .is_some_and(|content_type| content_type.to_ascii_lowercase().contains("html"))
+        .is_some_and(html_type)
+}
+
+fn html_type(value: &str) -> bool {
+    let media = value.split(';').next().unwrap_or_default().trim();
+    media.eq_ignore_ascii_case("text/html") || media.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_html_media_types_are_chapters() {
+        assert!(html_type("TEXT/HTML; charset=utf-8"));
+        assert!(html_type("application/xhtml+xml ; charset=UTF-8"));
+        assert!(!html_type("text/plain; name=html"));
+        assert!(!html_type("application/html-fragment"));
+    }
 
     #[test]
     fn verification_is_not_retried_or_mistaken_for_an_article() {

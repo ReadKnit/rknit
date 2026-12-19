@@ -38,6 +38,8 @@ rknit fetch --toc 1 https://doc.rust-lang.org/book/
 rknit export 1 --epub rust-book.epub
 ```
 
+When menus share a label, `refetch` uses the chapter URLs saved by `fetch --toc` to identify the selected menu. If the match is ambiguous or none of the saved URLs remain, the book stays unchanged. Older books may lack those URLs. Use `toc --pages` to check the menus and `fetch --toc N` to save a new book.
+
 For a book with a scripted sidebar, try the book's home page or a chapter. Discovery reads inline links, HTML fallbacks in `<noscript>`, same-origin contents frames and links marked `rel="contents"` or `rel="toc"`, feeds, and sitemaps. If a site requires JavaScript, open the page in [ReadKnit for Chrome](https://github.com/ReadKnit/chrome-extension) or try the experimental `render-probe` feature on macOS or Linux.
 
 Build from source with `cargo build -p rknit --features render-probe` to enable `--render` for `toc`, `fetch`, `retry` and `refetch`. These commands use an installed Chrome or Chromium in a temporary profile when you pass the flag. Set `READKNIT_BROWSER` to its absolute executable path if discovery fails. `fetch --render --jobs 2` allows two chapter tabs at once. The default is four. Each tab waits one second after load and can miss later changes. Images still use direct HTTP.

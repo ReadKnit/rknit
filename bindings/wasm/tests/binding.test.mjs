@@ -339,6 +339,21 @@ test('only site discovery follows a chapter’s HTML sidebar fallback', () => {
   assert.deepEqual(asked.filter((url) => url.startsWith(HANDBOOK)), [contents]);
 });
 
+test('a long Retry-After during discovery stops later requests to the same origin', () => {
+  const asked = [];
+  const held = [];
+  const loader = {
+    page(url) {
+      asked.push(url);
+      throw Object.assign(new Error('slow down'), { status: 429, retryAfter: 120 });
+    },
+    hold(site, seconds) { held.push([site, seconds]); },
+  };
+  discoverToc('<link rel="contents" href="/toc.html">', HANDBOOK, true, loader);
+  assert.deepEqual(asked, ['https://handbook.example/robots.txt']);
+  assert.deepEqual(held, [['https://handbook.example', undefined]]);
+});
+
 test('pagesAgain resolves refetch URLs from a stored origin without downloading chapters', () => {
   const url = `${HANDBOOK}toc.html`;
   const [toc] = discoverToc(savedHandbook().page(url), url, false, savedHandbook());

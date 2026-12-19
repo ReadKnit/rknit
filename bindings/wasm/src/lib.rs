@@ -5,7 +5,7 @@ use rknit_api::plugin::{AssetDownloader, CapabilitiesProvider, PluginMetadata, R
 use rknit_core::contract::{Download, Error, ErrorCode, ProgressTracker, Result, Source};
 use rknit_core::ir::{Details, Document};
 use rknit_core::web::toc_discovery;
-use rknit_core::web::{Courtesy, Downloader, Origin, UrlDesc, WebSource};
+use rknit_core::web::{Courtesy, Downloader, Origin, Retrying, UrlDesc, WebSource};
 use rknit_core::{Exported, Exporting, FetchInto, Rendering};
 use serde::{Deserialize, Serialize};
 use sqlite_wasm_vfs::sahpool::{self, OpfsSAHPoolCfg};
@@ -733,7 +733,7 @@ pub fn read_pages_again(source: String, loader: PageLoader, observer: FetchObser
 #[wasm_bindgen(js_name = pagesAgain)]
 pub fn pages_again(source: String, loader: PageLoader) -> Answer<JsValue> {
     let pages = Origin::of(&source)
-        .and_then(|origin| origin.pages(&Loader(loader)))
+        .and_then(|origin| origin.pages(Retrying::for_discovery(Arc::new(Loader(loader))).as_ref()))
         .map_err(thrown)?;
     to_js(&pages)
 }
@@ -741,7 +741,7 @@ pub fn pages_again(source: String, loader: PageLoader) -> Answer<JsValue> {
 #[wasm_bindgen(js_name = pagesUnasked)]
 pub fn pages_unasked(source: String, loader: PageLoader) -> Answer<JsValue> {
     let pages = Origin::of(&source)
-        .and_then(|origin| origin.pages_unasked(&Loader(loader)))
+        .and_then(|origin| origin.pages_unasked(Retrying::for_discovery(Arc::new(Loader(loader))).as_ref()))
         .map_err(thrown)?;
     to_js(&pages)
 }
@@ -766,7 +766,11 @@ pub fn error_code_for_http_status(status: u16) -> JsValue {
 #[wasm_bindgen(js_name = discoverToc)]
 pub fn discover_toc(page_html: String, page_url: String, search_site: bool, loader: PageLoader) -> Answer<JsValue> {
     let found = if search_site {
-        toc_discovery::discover_toc(&page_html, &page_url, &Loader(loader))
+        toc_discovery::discover_toc(
+            &page_html,
+            &page_url,
+            Retrying::for_discovery(Arc::new(Loader(loader))).as_ref(),
+        )
     } else {
         toc_discovery::toc_candidates_in_page(&page_html, &page_url)
     };

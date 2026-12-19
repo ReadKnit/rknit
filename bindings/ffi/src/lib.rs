@@ -3,7 +3,7 @@ use rknit_core::contract;
 use rknit_core::contract::{Disk, Error, ErrorCode, Output, ProgressTracker, Rendering, Result};
 use rknit_core::ir::{Details, Missing, MissingKind, Reservation};
 use rknit_core::web::toc_discovery::{self, TocCandidate, TocSource};
-use rknit_core::web::{DefaultDownloader, Downloader, Origin, UrlDesc, WebSource};
+use rknit_core::web::{DefaultDownloader, Downloader, Origin, Retrying, UrlDesc, WebSource};
 use rknit_core::{DocumentOutline, DocumentSummary, ExcerptPart, Exporting, FetchInto, OutlineSection, SearchHit};
 use rknit_plugins::chunks::{
     chunk_document as build_chunks, load_spec_uncached, load_tokenizer, load_tokenizer_auto, resolve_tokenizer_spec,
@@ -543,7 +543,7 @@ impl Library {
         let mut library = self.open()?;
         let kept = library.summary(id)?.source;
         let origin = Origin::of(&kept)?;
-        let downloader = downloader(loader);
+        let downloader = Retrying::for_discovery(downloader(loader));
         let pages = origin.pages(&PageThrough {
             address: origin.address.clone(),
             page: Arc::new(Loader(page)),
@@ -733,7 +733,11 @@ pub fn discover_toc(
     loader: Option<Arc<dyn PageLoader>>,
 ) -> Vec<TocCandidate> {
     if search_site {
-        toc_discovery::discover_toc(&page_html, &page_url, downloader(loader).as_ref())
+        toc_discovery::discover_toc(
+            &page_html,
+            &page_url,
+            Retrying::for_discovery(downloader(loader)).as_ref(),
+        )
     } else {
         toc_discovery::toc_candidates_in_page(&page_html, &page_url)
     }

@@ -49,19 +49,37 @@ fn site_of(url: &str) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) struct Retrying {
-    pub(crate) inner: Arc<dyn Downloader>,
-    pub(crate) retries: Retries,
+pub struct Retrying {
+    inner: Arc<dyn Downloader>,
+    retries: Retries,
     sites: Mutex<HashMap<String, Site>>,
 }
 
 impl Retrying {
     pub(crate) fn new(inner: Arc<dyn Downloader>, retries: Retries) -> Retrying {
+        if let Some(session) = inner.retry_session() {
+            return Retrying {
+                inner: session.inner.clone(),
+                retries,
+                sites: Mutex::new(session.sites.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+            };
+        }
         Retrying {
             inner,
             retries,
-            sites: Mutex::new(HashMap::new()),
+            sites: Mutex::default(),
         }
+    }
+
+    /// Check optional discovery files once, retaining holds for the subsequent fetch.
+    pub fn for_discovery(inner: Arc<dyn Downloader>) -> Arc<dyn Downloader> {
+        Arc::new(Self::new(
+            inner,
+            Retries {
+                attempts: 1,
+                ..Retries::default()
+            },
+        ))
     }
 
     fn site<T>(&self, site: &str, of: impl FnOnce(&mut Site) -> T) -> T {
@@ -117,10 +135,10 @@ impl Retrying {
                 self.wait_for(&site, url)?;
             }
             let mut error = match call() {
-                Err(error) if error.is_transient() => error,
+                Err(error) if error.is_transient() || error.retry_after.is_some() => error,
                 result => break result,
             };
-            let retry = attempt < self.retries.attempts;
+            let retry = error.is_transient() && attempt < self.retries.attempts;
             if let Some(asked) = error.retry_after.filter(|_| heeds) {
                 if asked > self.retries.longest_wait {
                     self.site(&site, |state| state.excessive_wait = Some(asked));
@@ -159,6 +177,10 @@ impl Retrying {
 }
 
 impl Downloader for Retrying {
+    fn retry_session(&self) -> Option<&Retrying> {
+        Some(self)
+    }
+
     fn download_url_content_as_string(&self, url: &str) -> Result<String> {
         self.attempt(url, true, || self.inner.download_url_content_as_string(url))
     }
@@ -169,6 +191,10 @@ impl Downloader for Retrying {
 
     fn download_html(&self, url: &str) -> Result<String> {
         self.attempt(url, true, || self.inner.download_html(url))
+    }
+
+    fn download_chapter(&self, url: &str) -> Result<(String, String)> {
+        self.attempt(url, true, || self.inner.download_chapter(url))
     }
 
     fn is_html_url(&self, url: &str) -> Result<bool> {
@@ -314,6 +340,16 @@ mod tests {
             *flaky.held.lock().unwrap(),
             vec![("https://site.com".to_string(), Some(wait))]
         );
+    }
+
+    #[test]
+    fn a_non_retryable_response_can_still_delay_the_next_request() {
+        let mut error = Error::of_http_status("verification".into(), 429, Some(Duration::from_millis(50)));
+        error.code = ErrorCode::Unspecified;
+        let (flaky, downloader) = retrying_of(1, error, Courtesy::default());
+        assert!(downloader.download_chapter(PAGE).is_err());
+        assert!(downloader.download_chapter("https://site.com/next").is_err());
+        assert_eq!(flaky.asked.load(Ordering::SeqCst), 1);
     }
 
     #[test]

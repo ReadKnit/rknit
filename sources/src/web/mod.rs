@@ -16,8 +16,7 @@ pub mod toc_discovery;
 #[cfg(not(target_arch = "wasm32"))]
 pub use network::check_http_response;
 pub use origin::Origin;
-pub use retry::Retries;
-use retry::Retrying;
+pub use retry::{Retries, Retrying};
 use rknit_api::contract::{
     missing_page, page_key, sections_in_order, source_host, visit_inlines, Download, Error, ProgressTracker, Result,
     Source,
@@ -55,6 +54,11 @@ pub trait Downloader: Send + Sync {
         self.download_page(url).map(|(html, _)| html)
     }
 
+    /// HTML and the final address used to resolve chapter links and images.
+    fn download_chapter(&self, url: &str) -> Result<(String, String)> {
+        self.download_html(url).map(|html| (html, url.to_owned()))
+    }
+
     fn is_html_url(&self, _url: &str) -> Result<bool> {
         Ok(true)
     }
@@ -65,6 +69,11 @@ pub trait Downloader: Send + Sync {
 
     fn courtesy(&self) -> Courtesy {
         Courtesy::default()
+    }
+
+    /// Reuse origin delays when discovery and chapter downloads belong to the same fetch.
+    fn retry_session(&self) -> Option<&Retrying> {
+        None
     }
 
     fn hold(&self, _site: &str, _wait: Option<Duration>) {}
@@ -100,7 +109,11 @@ impl Downloader for DefaultDownloader {
     }
 
     fn download_html(&self, url: &str) -> Result<String> {
-        network::download_html(url)
+        self.download_chapter(url).map(|(html, _)| html)
+    }
+
+    fn download_chapter(&self, url: &str) -> Result<(String, String)> {
+        network::download_chapter(url)
     }
 
     fn is_html_url(&self, url: &str) -> Result<bool> {
@@ -201,8 +214,10 @@ impl Source for WebSource {
         if self.follow_internal_links {
             fetch.referenced_pages_into(&mut sections)?;
         }
+        let policy = Retrying::for_discovery(fetch.downloader.clone());
+        let reserved = reservation::reservations(&self.urls, policy.as_ref());
         let mut document = fetch.into_document(sections);
-        document.reserved = reservation::reservations(&self.urls, self.downloader.as_ref());
+        document.reserved = reserved;
         Ok(document)
     }
 
@@ -581,17 +596,37 @@ impl<'a> Fetch<'a> {
 }
 
 fn read_page(url_desc: &UrlDesc, downloader: &dyn Downloader) -> Result<ReadPage> {
-    let html = downloader.download_html(&url_desc.url)?;
-    let page = readability::readable_page(html.as_str(), url_desc);
-    let blocks = page
+    let (html, address) = downloader.download_chapter(&url_desc.url)?;
+    let resolved = UrlDesc {
+        url: address,
+        title: url_desc.title.clone(),
+        ..Default::default()
+    };
+    let page = readability::readable_page(&html, &resolved);
+    let mut blocks = page
         .content
         .as_ref()
-        .map(|content| html::read_blocks(content, url_desc.url.as_str(), &HashSet::new()))
+        .map(|content| html::read_blocks(content, &resolved.url, &HashSet::new()))
         .unwrap_or_default();
     if blocks.is_empty() {
         return Err(Error::new("No readable content was found on the page"));
     }
-    let links = referenced_urls(&blocks, url_desc.url.as_str());
+    let links = referenced_urls(&blocks, &resolved.url);
+    // Keep local links keyed to the saved section, including after a missing-page retry.
+    let destination = page_key(&resolved.url);
+    let source = page_key(&url_desc.url);
+    if destination != source {
+        rknit_api::contract::visit_inlines_mut(&mut blocks, &mut |inline| {
+            if let Inline::Link { href, .. } = inline {
+                if page_key(href) == destination {
+                    *href = match href.split_once('#') {
+                        Some((_, fragment)) => format!("{source}#{fragment}"),
+                        None => source.clone(),
+                    };
+                }
+            }
+        });
+    }
     let section = Section {
         title: page.title,
         attribution: Attribution {
@@ -649,6 +684,38 @@ mod tests {
         let doc = parse_html_document(div);
         let blocks = html::read_blocks(doc.select_first("div").unwrap().as_node(), page, &HashSet::new());
         referenced_urls(&blocks, page).into_iter().map(|u| u.url).collect()
+    }
+
+    #[test]
+    fn redirects_resolve_relative_links_and_keep_local_anchors_on_the_saved_section() {
+        struct Redirect;
+        impl Downloader for Redirect {
+            fn download_chapter(&self, _: &str) -> Result<(String, String)> {
+                Ok((r##"<article><p id="here">Read the <a href="next">next chapter</a> or return <a href="#here">here</a>.</p></article>"##.into(),
+                    "https://site.com/book/new".into()))
+            }
+            fn download_url_content_as_string(&self, _: &str) -> Result<String> {
+                unreachable!()
+            }
+            fn download_url_content(&self, _: &str) -> Result<Vec<u8>> {
+                unreachable!()
+            }
+        }
+        let original = UrlDesc {
+            url: "https://site.com/old".into(),
+            ..Default::default()
+        };
+        let page = read_page(&original, &Redirect).unwrap();
+        assert_eq!(page.section.attribution.source, original.url);
+        let mut links = vec![];
+        visit_inlines(&page.section.blocks, &mut |inline| {
+            if let Inline::Link { href, .. } = inline {
+                links.push(href.clone());
+            }
+        });
+        assert_eq!(links, ["https://site.com/book/next", "https://site.com/old#here"]);
+        assert_eq!(page.links.len(), 1);
+        assert_eq!(page.links[0].url, links[0]);
     }
 
     #[test]

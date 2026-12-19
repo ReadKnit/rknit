@@ -101,6 +101,10 @@ impl Downloader for Rendered {
         result
     }
 
+    fn download_chapter(&self, url: &str) -> Result<(String, String)> {
+        self.download_page(url)
+    }
+
     fn download_url_content_as_string(&self, url: &str) -> Result<String> {
         self.http.download_url_content_as_string(url)
     }

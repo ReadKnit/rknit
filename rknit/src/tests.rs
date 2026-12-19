@@ -223,11 +223,8 @@ fn fetch_of_a_table_of_contents_leaves_out_the_excluded_pages_and_keeps_where_th
     assert_eq!(
         Origin::of(&library.summary(id).unwrap().source).unwrap(),
         Origin {
-            address: CONTENTS.to_string(),
-            toc: "navigation".to_string(),
-            toc_label: contents.label,
             excluded: not_kept().into_iter().chain([excluded]).collect(),
-            ..Default::default()
+            ..Origin::found(CONTENTS, &contents)
         }
     );
 }
@@ -593,4 +590,95 @@ fn a_strict_fetch_stops_at_the_first_failure_and_stores_nothing() {
 fn zip_entries(path: &str) -> HashSet<String> {
     let archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
     archive.file_names().map(String::from).collect()
+}
+
+#[derive(Default)]
+struct Menus {
+    requests: std::sync::Mutex<Vec<String>>,
+    limited: AtomicBool,
+    removed: AtomicBool,
+}
+
+impl Downloader for Menus {
+    fn download_url_content_as_string(&self, url: &str) -> Result<String> {
+        self.requests.lock().unwrap().push(url.to_owned());
+        let menu = |prefix: &str, count| {
+            let items: String = (0..count)
+                .map(|i| format!(r#"<a href="/{prefix}{i}">{prefix} page {i}</a>"#))
+                .collect();
+            format!("<nav>{items}</nav>")
+        };
+        match url {
+            "https://example.com/start" => {
+                let mut html = r#"<link rel="contents" href="/toc.html">"#.to_owned();
+                if !self.removed.load(Ordering::Relaxed) {
+                    html.push_str(&menu("local", 3));
+                }
+                Ok(html)
+            }
+            "https://example.com/toc.html" if !self.limited.load(Ordering::Relaxed) => Ok(menu("linked", 5)),
+            "https://example.com/toc.html" | "https://example.com/limited" => Err(Error::of_http_status(
+                "slow down".into(),
+                429,
+                Some(Duration::from_secs(120)),
+            )),
+            _ => Ok("<article><p>A short chapter with some readable text.</p></article>".into()),
+        }
+    }
+
+    fn download_url_content(&self, url: &str) -> Result<Vec<u8>> {
+        Err(Error::new(url))
+    }
+}
+
+#[test]
+fn refetch_keeps_the_selected_navigation_and_preserves_the_book_if_it_disappears() {
+    let shelf = Shelf::new();
+    let site = Arc::new(Menus::default());
+    let run = |args: &[&str]| shelf.readknit_through(site.clone(), args);
+    let id = run(&["fetch", "--toc", "2", "https://example.com/start"]).unwrap();
+    let show = || run(&["show", id.trim()]).unwrap();
+    let original = show();
+    assert!(original.contains("local page 2"));
+    run(&["refetch", "--strict", id.trim()]).unwrap();
+    assert_eq!(show(), original);
+    let mut legacy = Origin::of(&shelf.library().summary(1).unwrap().source).unwrap();
+    legacy.toc_pages.clear();
+    assert!(legacy.pages(site.as_ref()).is_err());
+    site.removed.store(true, Ordering::Relaxed);
+    assert!(run(&["refetch", id.trim()]).is_err());
+    assert_eq!(show(), original);
+}
+
+#[test]
+fn a_discovery_hold_covers_chapters_and_policy_files_in_fetch_and_refetch() {
+    let shelf = Shelf::new();
+    let site = Arc::new(Menus::default());
+    let run = |args: &[&str]| shelf.readknit_through(site.clone(), args);
+    let fetch = ["fetch", "--toc", "2", "https://example.com/start"];
+    let id = run(&fetch).unwrap();
+    site.limited.store(true, Ordering::Relaxed);
+    for args in [
+        &["fetch", "--toc", "1", "https://example.com/start"][..],
+        &["refetch", id.trim()],
+    ] {
+        site.requests.lock().unwrap().clear();
+        assert!(run(args).is_err());
+        let requests = site.requests.lock().unwrap();
+        assert_eq!(requests.last().unwrap(), "https://example.com/toc.html");
+    }
+    site.requests.lock().unwrap().clear();
+    run(&[
+        "fetch",
+        "--jobs",
+        "1",
+        "https://example.com/good",
+        "https://example.com/limited",
+        "https://example.com/after",
+    ])
+    .unwrap();
+    assert_eq!(
+        *site.requests.lock().unwrap(),
+        ["https://example.com/good", "https://example.com/limited"]
+    );
 }
