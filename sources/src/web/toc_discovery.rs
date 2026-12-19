@@ -10,7 +10,7 @@ use kuchikikiki::NodeData;
 use regex::Regex;
 use rknit_api::contract::page_key;
 use serde::Serialize;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::LazyLock;
 use url::Url;
 
@@ -89,6 +89,23 @@ fn web_page_address(href: &str) -> Option<String> {
     Some(page_key(target.as_str()))
 }
 
+pub fn merged_pages(candidates: Vec<TocCandidate>) -> Vec<UrlDesc> {
+    fn fill_titles(urls: &mut [UrlDesc], titles: &mut HashMap<String, String>) {
+        for entry in urls.iter_mut().rev() {
+            fill_titles(&mut entry.sub_urls, titles);
+            if !entry.title.is_empty() {
+                titles.insert(entry.url.clone(), entry.title.clone());
+            } else if let Some(title) = titles.get(&entry.url) {
+                entry.title.clone_from(title);
+            }
+        }
+    }
+
+    let mut urls: Vec<_> = candidates.into_iter().flat_map(|candidate| candidate.urls).collect();
+    fill_titles(&mut urls, &mut HashMap::new());
+    keep_links(urls, &web_page_address, &mut HashSet::new())
+}
+
 pub fn discover_toc_at(url: &str, downloader: &dyn Downloader) -> rknit_api::contract::Result<Vec<TocCandidate>> {
     let (html, address) = downloader.download_page(url)?;
     Ok(discover_toc(&html, &address, downloader))
@@ -132,6 +149,9 @@ pub fn discover_toc(page_html: &str, page_url: &str, downloader: &dyn Downloader
     };
     candidates.extend(own_feed);
     candidates.extend(toc_candidates_from_feeds(&doc, downloader));
+    if let Some(index) = documentation_index(&doc, &page, &allowed, downloader) {
+        candidates.insert(0, index);
+    }
     candidates.extend(sitemap_candidate(&page, &robots, &allowed, downloader));
     candidates
 }
@@ -530,6 +550,14 @@ fn label(cluster: &Cluster) -> String {
         return named;
     }
     let naming = naming(&cluster.node);
+    for ancestor in cluster.node.inclusive_ancestors() {
+        match ancestor.element_name() {
+            Some("aside") => return "Sidebar".to_string(),
+            Some("footer") => return "Footer links".to_string(),
+            Some("header") => return "Header menu".to_string(),
+            _ => {}
+        }
+    }
     let place = if naming.contains("footer") {
         "Footer links"
     } else if naming.contains("header") || naming.contains("navbar") || naming.contains("topbar") {
@@ -697,6 +725,68 @@ fn read_sitemap_file(xml: &str) -> Option<SitemapFile> {
         pages: locations("url"),
         sitemaps: locations("sitemap"),
     })
+}
+
+// GitBook renders only expanded branches in the sidebar. Its documentation
+// sitemap supplies the reading order and its Markdown index supplies titles.
+fn documentation_index(
+    doc: &NodeRef,
+    page: &Page,
+    allowed: &Robots,
+    downloader: &dyn Downloader,
+) -> Option<TocCandidate> {
+    doc.select_first(r#"link[rel~=alternate][type="text/markdown"]"#).ok()?;
+    let index = doc.select(r#"a[href$="/llms.txt"]"#).ok()?.find_map(|link| {
+        let href = link.as_node().attr_value("href")?;
+        let url = Url::parse(&href).ok()?;
+        let folder = url.join(".").ok()?;
+        let path = page.url.path();
+        let inside = path == folder.path().trim_end_matches('/') || path.starts_with(folder.path());
+        (same_origin(page, &href) && inside).then_some(url)
+    })?;
+    let folder = index.join(".").ok()?;
+    let sitemap = index.join("sitemap-pages.xml").ok()?;
+    if !allowed.allows(sitemap.as_str()) {
+        return None;
+    }
+    let xml = downloader.download_url_content_as_string(sitemap.as_str()).ok()?;
+    let locations = read_sitemap_file(&xml)?.pages;
+    let root = folder.as_str().trim_end_matches('/');
+    let current = &page.url[..url::Position::AfterPath];
+    if !locations.iter().any(|url| url == current) {
+        return None;
+    }
+    let markdown = if allowed.allows(index.as_str()) {
+        downloader
+            .download_url_content_as_string(index.as_str())
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let titles: HashMap<_, _> = markdown
+        .lines()
+        .filter_map(|line| {
+            let (title, target) = line.trim_start().strip_prefix("- [")?.split_once("](")?;
+            Some((target.split_once(')')?.0.strip_suffix(".md")?, title))
+        })
+        .collect();
+    let urls = locations
+        .into_iter()
+        .filter(|url| {
+            same_origin(page, url) && (url == root || url.starts_with(folder.as_str())) && allowed.allows(url)
+        })
+        .map(|url| UrlDesc {
+            title: titles.get(url.as_str()).copied().unwrap_or_default().to_string(),
+            url,
+            ..Default::default()
+        })
+        .collect();
+    Some(TocCandidate::new(
+        TocSource::SitemapXml,
+        folder.path().to_string(),
+        urls,
+    ))
+    .filter(|candidate| candidate.url_count as usize >= MIN_LINKS)
 }
 
 fn sitemap_candidate(page: &Page, robots: &str, allowed: &Robots, downloader: &dyn Downloader) -> Option<TocCandidate> {
@@ -1005,6 +1095,18 @@ mod tests {
         let found = discover_toc(page, "https://site.com/", &site);
         assert_eq!(found.iter().map(|c| c.url_count).collect::<Vec<_>>(), [4, 3]);
         assert_eq!(found[1].label, "Footer links");
+    }
+
+    #[test]
+    fn merged_pages_keep_new_children_of_repeated_links() {
+        let first = url("https://site.com/one", "One", vec![]);
+        let child = url("https://site.com/two", "Two", vec![]);
+        let repeated = url("https://site.com/one#heading", "Again", vec![child.clone()]);
+        let pages = merged_pages(vec![
+            TocCandidate::new(TocSource::Navigation, String::new(), vec![first.clone()]),
+            TocCandidate::new(TocSource::Navigation, String::new(), vec![repeated]),
+        ]);
+        assert_eq!(pages, [first, child]);
     }
 
     #[test]

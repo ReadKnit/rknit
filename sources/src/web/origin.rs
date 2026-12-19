@@ -1,6 +1,6 @@
 use super::dom::parse_html_document;
 use super::robots::Robots;
-use super::toc_discovery::{discover_toc_at, links_in_html, TocCandidate, TocSource};
+use super::toc_discovery::{discover_toc_at, links_in_html, merged_pages, TocCandidate, TocSource};
 use super::{Downloader, UrlDesc, WebSource};
 use rknit_api::contract::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -63,7 +63,11 @@ impl Origin {
     fn placed(&self, listed: Vec<UrlDesc>) -> Vec<UrlDesc> {
         let mut pages = match &self.arranged {
             Some(arranged) => {
-                let since = without(&listed, &addresses(arranged));
+                let mut placed = addresses(arranged);
+                if self.toc == "merged" {
+                    placed = placed.into_iter().filter_map(|url| url.split('#').next()).collect();
+                }
+                let since = without(&listed, &placed);
                 arranged.iter().cloned().chain(since).collect()
             }
             None => listed,
@@ -148,6 +152,14 @@ impl Origin {
 
     fn table_of_contents(&self, downloader: &dyn Downloader) -> Result<Vec<UrlDesc>> {
         let mut candidates = discover_toc_at(&self.address, downloader)?;
+        if self.toc == "merged" {
+            let pages = merged_pages(candidates);
+            let listed = addresses(&pages);
+            if !self.toc_pages.is_empty() && !self.toc_pages.iter().any(|url| listed.contains(url.as_str())) {
+                return Err(Error::new(format!("{} lists none of the saved chapters", self.address)));
+            }
+            return Ok(pages);
+        }
         candidates.retain(|candidate| candidate.source.name() == self.toc);
         if candidates.is_empty() {
             let message = if self.toc_label.is_empty() {

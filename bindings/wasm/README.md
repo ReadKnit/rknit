@@ -6,7 +6,7 @@ WebAssembly bindings for the ReadKnit engine (`wasm-bindgen`), published as the 
 
 - **`Library`:** `Library.open(name)` persists a SQLite library in the browser's Origin Private File System (OPFS); `Library.inMemory()` creates a temporary in-memory library. Exposes `documents`, `outline`, `section`, `asset`, `search`, `fetch`, `refetch`, `readMissing`, `store`, `document`, `storeMissingRead`, `exportPlugin`, `exportPlugins`, `updateDetails`, and `deleteDocument`.
 - **Stateless reads and exports:** `readPages`, `readPagesAgain`, `readMissingOf`, `exportPluginOf`, and `exportPluginsOf` run reads or exports without opening a local `Library`.
-- **Discovery and utilities:** `discoverToc`, `linksInHtml`, `pagesAgain`, `pagesUnasked`, `errorCodeForHttpStatus`, and `checkPluginMetadata`.
+- **Discovery and utilities:** `discoverToc`, `discoverPages`, `linksInHtml`, `pagesAgain`, `pagesUnasked`, `errorCodeForHttpStatus`, and `checkPluginMetadata`.
 - **Host interfaces:** Clients provide a `PageLoader` (`page`, `file`, optional `willDownload`, `hold`, `courtesy`, and HTTP error `status`/`retryAfter`) and `FetchObserver` (`willDownloadPages`, `willDownloadImages`, `didDownload`, `didFail`, optional `wantsReadSoFar`, `readSoFar`). Throwing from progress callbacks aborts the fetch; errors in `wantsReadSoFar`/`readSoFar` are ignored.
 
 `rknit-wasm` bundles no exporters; browser clients supply JavaScript export plugins implementing the contract in [plugins/README.md](https://github.com/ReadKnit/rknit/tree/main/plugins).
@@ -14,6 +14,8 @@ WebAssembly bindings for the ReadKnit engine (`wasm-bindgen`), published as the 
 For on-demand reading, use `library.outline(id)` for navigation and `library.section(id, displayOrder)` for a single section. Display order starts at 1 and includes nested sections. Each returned section has an empty `sections` array. For a bundled image, `library.asset(id, path)` returns the asset with `Uint8Array` data or `null` if the path is absent.
 
 Every call except `Library.open` blocks synchronously and should run inside a dedicated web worker in a cross-origin isolated context (`SharedArrayBuffer`).
+
+`discoverPages` takes the same arguments as `discoverToc` and returns a single chapter tree with duplicate addresses removed. Save `toc: "merged"` to repeat that discovery with `pagesAgain` or `pagesUnasked`. Supply the selected discovered addresses in `toc_pages` to detect a scan that loses every selected chapter.
 
 ## Build and Test
 

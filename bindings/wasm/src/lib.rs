@@ -763,18 +763,36 @@ pub fn error_code_for_http_status(status: u16) -> JsValue {
     code_name(ErrorCode::of_http_status(status))
 }
 
-#[wasm_bindgen(js_name = discoverToc)]
-pub fn discover_toc(page_html: String, page_url: String, search_site: bool, loader: PageLoader) -> Answer<JsValue> {
-    let found = if search_site {
+fn candidates(
+    page_html: &str,
+    page_url: &str,
+    search_site: bool,
+    loader: PageLoader,
+) -> Vec<toc_discovery::TocCandidate> {
+    if search_site {
         toc_discovery::discover_toc(
-            &page_html,
-            &page_url,
+            page_html,
+            page_url,
             Retrying::for_discovery(Arc::new(Loader(loader))).as_ref(),
         )
     } else {
-        toc_discovery::toc_candidates_in_page(&page_html, &page_url)
-    };
-    to_js(&found)
+        toc_discovery::toc_candidates_in_page(page_html, page_url)
+    }
+}
+
+#[wasm_bindgen(js_name = discoverToc)]
+pub fn discover_toc(page_html: String, page_url: String, search_site: bool, loader: PageLoader) -> Answer<JsValue> {
+    to_js(&candidates(&page_html, &page_url, search_site, loader))
+}
+
+#[wasm_bindgen(js_name = discoverPages)]
+pub fn discover_pages(page_html: String, page_url: String, search_site: bool, loader: PageLoader) -> Answer<JsValue> {
+    to_js(&toc_discovery::merged_pages(candidates(
+        &page_html,
+        &page_url,
+        search_site,
+        loader,
+    )))
 }
 
 #[wasm_bindgen(js_name = linksInHtml)]

@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  initSync, Library, discoverToc, linksInHtml, errorCodeForHttpStatus, readPages, readPagesAgain, readMissingOf, pagesAgain,
+  initSync, Library, discoverToc, discoverPages, pagesUnasked, linksInHtml, errorCodeForHttpStatus, readPages, readPagesAgain, readMissingOf, pagesAgain,
   checkPluginMetadata, exportPluginOf, exportPluginsOf,
 } from '../generated/rknit_wasm.js';
 
@@ -323,6 +323,41 @@ test('discoverToc and linksInHtml preserve nested chapter structure', () => {
 
   const picked = linksInHtml(html, url);
   assert.ok(picked.some((entry) => entry.sub_urls.length > 0));
+});
+
+test('merged discovery, refetch and watching recover collapsed documentation chapters', () => {
+  const root = 'https://site.test/docs/';
+  const address = root + 'basics/chat';
+  const html = `<link rel="alternate" type="text/markdown" href="chat.md">
+    <a href="/docs/llms.txt">Index</a>
+    <aside class="animate-footer-counter-space"><a href="chat">Chat</a>
+    <a href="intro">Intro</a><a href="end">End</a></aside>
+    <footer><a href="intro">Intro</a><a href="end">End</a><a href="/extra">Extra</a></footer>`;
+  const files = new Map([
+    [address, html],
+    [root + 'llms.txt', `  - [Install](${root}start/install.md): setup`],
+    [root + 'sitemap-pages.xml', `<urlset>
+      <url><loc>${root}basics/intro</loc></url><url><loc>${root}start/install</loc></url>
+      <url><loc>${address}</loc></url><url><loc>https://site.test/other</loc></url>
+      <url><loc>https://other.test/docs/unrelated</loc></url></urlset>`],
+  ]);
+  const loader = { page: (url) => files.get(url) ?? '' };
+  const local = discoverToc(html, address, false, loader);
+  assert.deepEqual(local.map((list) => list.label).sort(), ['Footer links', 'Sidebar']);
+  const pages = discoverPages(html, address, true, loader);
+  assert.deepEqual(pages.map((page) => page.url), [
+    root + 'basics/intro', root + 'start/install', address, root + 'basics/end', 'https://site.test/extra',
+  ]);
+  assert.equal(pages[1].title, 'Install');
+  assert.equal(pages[2].title, 'Chat');
+  const source = JSON.stringify({ address, toc: 'merged', toc_pages: [pages[1].url], includes_address: true, excluded: [pages[4].url] });
+  assert.deepEqual(pagesAgain(source, loader), pages.slice(0, 4));
+  assert.deepEqual(pagesUnasked(source, loader), pages.slice(0, 4));
+  const arranged = [{ ...pages[1], url: pages[1].url + '#part' }];
+  const reordered = pagesAgain(JSON.stringify({ ...JSON.parse(source), arranged }), loader);
+  assert.deepEqual(reordered, [...arranged, pages[0], pages[2], pages[3]]);
+  files.delete(root + 'sitemap-pages.xml');
+  assert.throws(() => pagesAgain(source, loader), /none of the saved chapters/);
 });
 
 test('only site discovery follows a chapter’s HTML sidebar fallback', () => {
