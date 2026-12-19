@@ -111,6 +111,16 @@ fn an_engine_error_is_the_tools_answer_with_its_cause_and_code() {
 }
 
 #[test]
+fn file_listing_rejects_collection_instead_of_listing_every_book() {
+    let mut client = Client::start();
+    let answer = client.ask(
+        "tools/call",
+        json!({"name":"list_documents","arguments":{"collection":"Research"}}),
+    );
+    assert_eq!(answer["isError"], true);
+}
+
+#[test]
 fn file_search_rejects_collection_instead_of_searching_every_book() {
     let mut client = Client::start();
     let answer = client.ask(

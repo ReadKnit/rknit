@@ -1,4 +1,4 @@
-use super::tools::{Book, Query, Search, SectionOfBook, Source};
+use super::tools::{Book, ListDocuments, Query, Search, SectionOfBook, Source};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
@@ -52,8 +52,8 @@ impl ReadKnit {
         description = "List shared books newest first with id, title, section_count and author when available.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
-    async fn list_documents(&self) -> Answer {
-        self.query(Query::ListDocuments).await
+    async fn list_documents(&self, Parameters(filter): Parameters<ListDocuments>) -> Answer {
+        self.query(Query::ListDocuments(filter)).await
     }
 
     #[tool(

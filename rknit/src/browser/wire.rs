@@ -75,10 +75,15 @@ pub fn request(profile: Option<&str>, query: &Query) -> Result<Value> {
     if let Some(message) = answer["error"].as_str() {
         return Err(Error::new(message));
     }
-    // Older hosts and extensions may silently drop unknown search parameters.
-    if query["collection"] != answer["collection"] {
+    // Older extensions echoed "collection" even on unfiltered document lists.
+    let confirmation = if query["method"] == "list_documents" {
+        "listedCollection"
+    } else {
+        "collection"
+    };
+    if query["collection"] != answer[confirmation] {
         return Err(Error::new(
-            "Update the Chrome extension and restart sharing for collection search",
+            "Update the Chrome extension and restart sharing for collection filtering",
         ));
     }
     answer.get("result").cloned().ok_or_else(|| invalid("missing result"))

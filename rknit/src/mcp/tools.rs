@@ -22,6 +22,15 @@ pub struct SectionOfBook {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct ListDocuments {
+    #[schemars(
+        description = "Chrome only. Exact collection name from list_collections. Omit to list all shared books."
+    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Search {
     #[schemars(
         description = "Space-separated search terms. A section matches when it contains every\n\
@@ -48,7 +57,7 @@ pub enum Source {
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum Query {
     ListCollections,
-    ListDocuments,
+    ListDocuments(ListDocuments),
     GetDocument(Book),
     ReadSection(SectionOfBook),
     Search(Search),
@@ -73,7 +82,7 @@ fn project(query: &Query, mut value: Value) -> Value {
         }
     }
     match query {
-        Query::ListDocuments => {
+        Query::ListDocuments(_) => {
             if let Some(books) = value.as_array_mut() {
                 for book in books {
                     compact(book, false);
@@ -100,7 +109,12 @@ impl Source {
                 let library = Library::open_mcp(path)?;
                 match query {
                     Query::ListCollections => return Err(Error::new("Collections require Chrome")),
-                    Query::ListDocuments => return Ok(project(&query, json!(library.documents()?))),
+                    Query::ListDocuments(ref filter) => {
+                        if filter.collection.is_some() {
+                            return Err(Error::new("Collection filtering requires Chrome"));
+                        }
+                        return Ok(project(&query, json!(library.documents()?)));
+                    }
                     Query::GetDocument(ref book) => {
                         let mut summary = json!(library.summary(book.id)?);
                         summary["sections"] = json!(library.outline(book.id)?.sections);
