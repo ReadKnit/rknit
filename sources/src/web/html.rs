@@ -295,12 +295,59 @@ fn tidy(run: Vec<Inline>) -> Vec<Inline> {
     out
 }
 
+fn is_heading_permalink(node: &NodeRef) -> bool {
+    if node.element_name() != Some("a") {
+        return false;
+    }
+    let has_class = node.attr_value("class").is_some_and(|classes| {
+        classes.split_whitespace().any(|name| {
+            matches!(
+                name,
+                "headerlink" | "header-anchor" | "anchor-link" | "anchor" | "pilcrow"
+            )
+        })
+    });
+    let text = normalize_text(&node.text_contents());
+    let is_symbol = matches!(text.as_str(), "¶" | "#" | "§" | "🔗");
+    let local_hash = node.attr_value("href").is_some_and(|href| href.trim().starts_with('#'));
+    has_class && (text.is_empty() || is_symbol) || (local_hash && is_symbol)
+}
+
+fn is_pre_line(name: Option<&str>) -> bool {
+    matches!(name, Some("div" | "p" | "li" | "tr"))
+}
+
 fn preformatted_text(node: &NodeRef, out: &mut String) {
+    let mut broke = false;
     for child in node.children() {
         match child.data() {
-            NodeData::Text(text) => out.push_str(&text.borrow()),
-            NodeData::Element(_) if child.element_name() == Some("br") => out.push('\n'),
-            NodeData::Element(_) => preformatted_text(&child, out),
+            NodeData::Text(text) => {
+                let value = text.borrow();
+                if broke && !value.is_empty() && !value.starts_with('\n') && !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(&value);
+                broke = false;
+            }
+            NodeData::Element(_) if child.element_name() == Some("br") => {
+                out.push('\n');
+                broke = false;
+            }
+            NodeData::Element(_) if is_pre_line(child.element_name()) => {
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                let before = out.len();
+                preformatted_text(&child, out);
+                broke = out.len() > before && !out.ends_with('\n');
+            }
+            NodeData::Element(_) => {
+                if broke && !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                preformatted_text(&child, out);
+                broke = false;
+            }
             _ => {}
         }
     }
@@ -308,12 +355,23 @@ fn preformatted_text(node: &NodeRef, out: &mut String) {
 
 fn declared_language(node: &NodeRef) -> Option<String> {
     let from_class = node.attr_value("class").and_then(|class| {
-        class.split_whitespace().find_map(|token| {
-            token
-                .strip_prefix("language-")
-                .or_else(|| token.strip_prefix("lang-"))
-                .map(String::from)
-        })
+        let mut tokens = class.split_whitespace();
+        while let Some(token) = tokens.next() {
+            if let Some(lang) = token.strip_prefix("language-").or_else(|| token.strip_prefix("lang-")) {
+                return Some(lang.to_string());
+            }
+            if token == "brush:" {
+                if let Some(lang) = tokens.next() {
+                    return Some(lang.trim_end_matches(';').to_string());
+                }
+            } else if let Some(lang) = token.strip_prefix("brush:") {
+                let lang = lang.trim_end_matches(';');
+                if !lang.is_empty() {
+                    return Some(lang.to_string());
+                }
+            }
+        }
+        None
     });
     from_class
         .or_else(|| node.attr_value("lang"))
@@ -477,7 +535,7 @@ impl<'a> Reader<'a> {
         if let Some(level) = heading_level(name) {
             out.flush();
             let id = self.anchor_of(node);
-            let content = self.inlines_of(node);
+            let content = self.heading_inlines_of(node);
             if has_content(&content) {
                 out.push_named(id, BlockKind::Heading { level, content });
             } else {
@@ -680,6 +738,21 @@ impl<'a> Reader<'a> {
         tidy(run)
     }
 
+    fn heading_inlines_of(&self, node: &NodeRef) -> Vec<Inline> {
+        let mut run = vec![];
+        let mut space = true;
+        for child in node.children() {
+            if is_heading_permalink(&child) {
+                if let Some(id) = self.anchor_of(&child) {
+                    run.push(Inline::Anchor { id });
+                }
+                continue;
+            }
+            self.inline_node(&child, &mut run, &mut space);
+        }
+        tidy(run)
+    }
+
     fn inline_node(&self, node: &NodeRef, run: &mut Vec<Inline>, space: &mut bool) {
         if let NodeData::Text(text) = node.data() {
             push_text(&text.borrow(), run, space);
@@ -834,7 +907,8 @@ mod tests {
             )),
             concat!(
                 r#"<p><a href="big.png"><span id="pic"></span><img src="small.png" alt="" /></a></p>"#,
-                r#"<p>Figure 1</p><p>kept</p><pre><code>runlet a = 1;</code></pre>"#,
+                r#"<p>Figure 1</p><p>kept</p><pre><code>run"#,
+                "\nlet a = 1;</code></pre>",
             )
         );
     }
@@ -992,6 +1066,34 @@ mod tests {
                 "asset Images/a.png",
                 "remote https://example.com/guide/b.png",
             ]
+        );
+    }
+
+    #[test]
+    fn preformatted_blocks_keep_line_breaks_across_div_wrappers_and_mdn_brush_language() {
+        let blocks = read_html(
+            r#"<pre class="brush: js notranslate"><code><div>function f() {</div><div>  return 1;</div><div>}</div></code></pre>"#,
+            "https://example.com/",
+            &HashSet::new(),
+        );
+        let [Block {
+            kind: BlockKind::Code { language, text },
+            ..
+        }] = blocks.as_slice()
+        else {
+            panic!("expected code block, got {blocks:?}");
+        };
+        assert_eq!(language, "js");
+        assert_eq!(text, "function f() {\n  return 1;\n}");
+    }
+
+    #[test]
+    fn heading_permalink_symbols_are_stripped() {
+        assert_eq!(
+            read(
+                r##"<h2 id="more-on-lists">5.1. More on Lists<a class="headerlink" href="#more-on-lists" title="Link to this heading">¶</a></h2>"##
+            ),
+            r##"<h2 id="more-on-lists">5.1. More on Lists</h2>"##
         );
     }
 }

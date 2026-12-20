@@ -25,8 +25,10 @@ pub(crate) fn with_formulas_as_mathml(html: &str) -> Cow<'_, str> {
             continue;
         }
         if let Some(math) = formula_of(&page, &drawing, tex.as_ref()) {
-            drawing.insert_before(math);
-            drawing.detach();
+            if math != drawing {
+                drawing.insert_before(math);
+                drawing.detach();
+            }
         }
     }
     for script in elements(&page, r#"script[type^="math/tex"]"#) {
@@ -68,10 +70,22 @@ fn formula_of(page: &NodeRef, drawing: &NodeRef, tex: Option<&LatexToMathML>) ->
                 .ok()
                 .map(|annotation| annotation.text_contents())
         })
+        .or_else(|| {
+            drawing
+                .attr_value("data-mw")
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .and_then(|json| {
+                    json.pointer("/body/extsrc")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_string)
+                })
+        })
         .or_else(|| script.as_ref().map(NodeRef::text_contents))
         .map(|source| source.trim().to_string())
         .filter(|source| !source.is_empty());
     let display = drawing.attr_value("display").as_deref() == Some("true")
+        || drawing.attr_value("display").as_deref() == Some("block")
+        || has_class(drawing, "mwe-math-element-block")
         || drawing
             .parent()
             .is_some_and(|parent| has_class(&parent, "katex-display") || has_class(&parent, "MathJax_Display"))
@@ -82,13 +96,17 @@ fn formula_of(page: &NodeRef, drawing: &NodeRef, tex: Option<&LatexToMathML>) ->
     if let Some(script) = script {
         script.detach();
     }
-    let math = match drawing.select_first("math") {
-        Ok(math) => {
-            let math = math.as_node().clone();
-            math.detach();
-            math
+    let math = if drawing.element_name() == Some("math") {
+        drawing.clone()
+    } else {
+        match drawing.select_first("math") {
+            Ok(math) => {
+                let math = math.as_node().clone();
+                math.detach();
+                math
+            }
+            Err(()) => from_tex(source.as_deref()?, display, tex),
         }
-        Err(()) => from_tex(source.as_deref()?, display, tex),
     };
     if let Some(element) = math.as_element() {
         let mut attributes = element.attributes.borrow_mut();
@@ -528,6 +546,15 @@ mod tests {
         assert_eq!(maths.len(), 10);
         assert!(attribute(&maths[0], "alttext").starts_with(r"{\displaystyle"));
         assert!(elements(&page, ".mwe-math-element, img[class*=mwe-math-fallback]").is_empty());
+    }
+
+    #[test]
+    fn direct_mwe_math_elements_stay_in_the_document() {
+        let html = r#"<p>Function <math class="mwe-math-element mwe-math-element-inline" xmlns="http://www.w3.org/1998/Math/MathML" data-mw='{"body":{"extsrc":"f(x)"}}'><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math> and <math class="mwe-math-element mwe-math-element-block" xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>y</mi></mrow></math></p>"#;
+        let (maths, _) = formulas(html);
+        assert_eq!(maths.len(), 2);
+        assert_eq!(attribute(&maths[0], "alttext"), "f(x)");
+        assert_eq!(attribute(&maths[1], "display"), "block");
     }
 
     fn formula_of_tex(source: &str, display: bool) -> Inline {

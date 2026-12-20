@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::dom::{normalize_text, parse_html_document, NodeExt, NodeRef};
 use super::math::with_formulas_as_mathml;
 use super::UrlDesc;
@@ -18,6 +20,7 @@ pub struct Page {
 
 pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
     let html = with_formulas_as_mathml(html);
+    let html = without_page_chrome(html.as_ref());
     let html = html.as_ref();
     let product = readable_rs::extract(
         html,
@@ -50,16 +53,18 @@ pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
         remove_title_heading(content, &titles);
         keep_title_anchor(content, &page, &titles);
     }
+    let preferred_title =
+        if url_desc.title.is_empty() || (is_chrome_tab_label(&url_desc.title) && !page_title.is_empty()) {
+            page_title
+        } else {
+            url_desc.title.clone()
+        };
     Page {
         name: page
             .select_first("title")
             .map(|title| normalize_text(title.text_contents().as_str()))
             .unwrap_or_default(),
-        title: if url_desc.title.is_empty() {
-            page_title
-        } else {
-            url_desc.title.clone()
-        },
+        title: preferred_title,
         by_line: author_name(normalize_text(product.by_line.as_str()).as_str()),
         site: normalize_text(product.sitename.as_str()),
         published: product.published_time.trim().to_string(),
@@ -162,6 +167,33 @@ fn anchor(id: String) -> NodeRef {
     anchor.detach();
     anchor.as_element().unwrap().attributes.borrow_mut().insert("id", id);
     anchor
+}
+
+fn without_page_chrome(html: &str) -> Cow<'_, str> {
+    if !html.contains("mw-editsection") && !html.contains("example-header") {
+        return Cow::Borrowed(html);
+    }
+    let document = parse_html_document(html);
+    let selectors = ".mw-editsection, .code-example > .example-header, mdn-code-example > .example-header";
+    let mut changed = false;
+    if let Ok(nodes) = document.select(selectors) {
+        for node in nodes.map(|n| n.as_node().clone()).collect::<Vec<_>>() {
+            node.detach();
+            changed = true;
+        }
+    }
+    if changed {
+        Cow::Owned(document.to_string())
+    } else {
+        Cow::Borrowed(html)
+    }
+}
+
+fn is_chrome_tab_label(title: &str) -> bool {
+    matches!(
+        title.trim().to_ascii_lowercase().as_str(),
+        "read" | "view" | "article" | "view source" | "edit" | "view history"
+    )
 }
 
 fn author_name(by_line: &str) -> String {
@@ -283,5 +315,32 @@ mod tests {
             let taken = content_root(parse_html_document(taken.as_str()));
             assert_eq!(main_content(&taken), taken);
         }
+    }
+
+    #[test]
+    fn wikipedia_edit_chrome_and_read_tab_label_do_not_pollute_the_page() {
+        let paragraph =
+            "<p>The Fourier transform decomposes a function into its constituent frequencies, with many applications across science.</p>";
+        let html = format!(
+            r#"<html><head><title>Fourier transform - Wikipedia</title></head><body><article>
+            <h1>Fourier transform</h1>
+            <h2>Definition<span class="mw-editsection">[<a href="/w/index.php?action=edit">edit</a>]</span></h2>
+            <div class="code-example"><div class="example-header"><span class="language-name">js</span></div><pre><code>let x = 1;</code></pre></div>
+            {paragraph}{paragraph}{paragraph}
+            </article></body></html>"#
+        );
+        let page = readable_page(
+            &html,
+            &UrlDesc {
+                url: "https://en.wikipedia.org/wiki/Fourier_transform".to_string(),
+                title: "Read".to_string(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(page.title, "Fourier transform - Wikipedia");
+        let content = inner_html(&page.content.unwrap());
+        assert!(!content.contains("edit"), "{content}");
+        assert!(!content.contains(">js<"), "{content}");
+        assert!(content.contains("let x = 1;"), "{content}");
     }
 }
