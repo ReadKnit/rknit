@@ -15,7 +15,7 @@ const DRAWN: [&str; 5] = [
 const DRAWINGS: &str = r#"mjx-container, .katex, .mwe-math-element, [id^="MathJax-Element-"][id$="-Frame"]"#;
 
 pub(crate) fn with_formulas_as_mathml(html: &str) -> Cow<'_, str> {
-    if !DRAWN.iter().any(|marker| html.contains(marker)) {
+    if !DRAWN.iter().any(|marker| html.contains(marker)) && !html.contains("<math") {
         return Cow::Borrowed(html);
     }
     let page = parse_html_document(html);
@@ -41,7 +41,22 @@ pub(crate) fn with_formulas_as_mathml(html: &str) -> Cow<'_, str> {
     for preview in elements(&page, ".MathJax_Preview") {
         preview.detach();
     }
+    for math in elements(&page, "math") {
+        strip_math_chrome_attributes(&math);
+    }
     Cow::Owned(page.to_string())
+}
+
+fn strip_math_chrome_attributes(math: &NodeRef) {
+    for node in math.inclusive_descendants() {
+        let Some(element) = node.as_element() else {
+            continue;
+        };
+        let mut attributes = element.attributes.borrow_mut();
+        for name in ["id", "class", "role"] {
+            attributes.remove(name);
+        }
+    }
 }
 
 fn elements(node: &NodeRef, selectors: &str) -> Vec<NodeRef> {
@@ -194,6 +209,14 @@ fn is_page_attribute(name: &str) -> bool {
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
+fn required_arity(name: &str) -> Option<usize> {
+    match name {
+        "mfrac" | "msub" | "msup" | "munder" | "mover" | "mroot" => Some(2),
+        "msubsup" | "munderover" => Some(3),
+        _ => None,
+    }
+}
+
 fn markup(node: &NodeRef, out: &mut String) {
     match node.data() {
         NodeData::Text(text) => escape(&text.borrow(), out),
@@ -207,6 +230,43 @@ fn markup(node: &NodeRef, out: &mut String) {
                     }
                 }
                 _ => {
+                    if let Some(expected) = required_arity(name) {
+                        let children: Vec<NodeRef> =
+                            node.children().filter(|child| child.as_element().is_some()).collect();
+                        if children.is_empty() {
+                            return;
+                        }
+                        out.push('<');
+                        out.push_str(name);
+                        for (attribute, value) in element.attributes.borrow().map.iter() {
+                            let attribute = attribute.local.as_ref();
+                            if !is_page_attribute(attribute) {
+                                out.push_str(&format!(" {attribute}=\""));
+                                escape(&value.value, out);
+                                out.push('"');
+                            }
+                        }
+                        out.push('>');
+                        if children.len() <= expected {
+                            for child in &children {
+                                markup(child, out);
+                            }
+                            for _ in children.len()..expected {
+                                out.push_str("<mrow />");
+                            }
+                        } else {
+                            for child in &children[..expected - 1] {
+                                markup(child, out);
+                            }
+                            out.push_str("<mrow>");
+                            for child in &children[expected - 1..] {
+                                markup(child, out);
+                            }
+                            out.push_str("</mrow>");
+                        }
+                        out.push_str(&format!("</{name}>"));
+                        return;
+                    }
                     out.push('<');
                     out.push_str(name);
                     for (attribute, value) in element.attributes.borrow().map.iter() {
@@ -592,5 +652,17 @@ mod tests {
         })
         .collect();
         assert_eq!(texts, ["x² + yⁿ = zᵢ₊₁", "bᵢ/β_c + ϵᵢ", "√(a + b) ∼ 𝒩(0, σ_c²)", "Aᵀ"]);
+    }
+
+    #[test]
+    fn incomplete_fixed_arity_mathml_is_padded_for_valid_output() {
+        let page = parse_html_document(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mrow><mi>ω</mi></mrow></mfrac></math>"#,
+        );
+        let math = page.select_first("math").unwrap();
+        let Some(Inline::Math { mathml, .. }) = formula(math.as_node()) else {
+            panic!("expected formula");
+        };
+        assert_eq!(mathml, "<mfrac><mrow><mi>ω</mi></mrow><mrow /></mfrac>");
     }
 }

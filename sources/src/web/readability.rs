@@ -110,8 +110,30 @@ fn repeats_title(heading: &str, title: &str) -> bool {
     if heading_key.is_empty() {
         return false;
     }
-    let unnumbered = title.trim_start_matches(|c: char| !c.is_alphabetic());
-    heading_key == title_key(title) || heading_key == title_key(unnumbered)
+    let matches = |candidate: &str| {
+        let unnumbered = candidate.trim_start_matches(|c: char| !c.is_alphabetic());
+        heading_key == title_key(candidate) || heading_key == title_key(unnumbered)
+    };
+    let mut current = title.trim();
+    loop {
+        if matches(current) {
+            return true;
+        }
+        let next = [" - ", " | ", " – ", " — ", " :: "]
+            .iter()
+            .filter_map(|separator| current.rfind(separator))
+            .max();
+        match next {
+            Some(pos) => {
+                let prefix = current[..pos].trim();
+                if prefix.is_empty() || prefix == current {
+                    return false;
+                }
+                current = prefix;
+            }
+            None => return false,
+        }
+    }
 }
 
 fn remove_title_heading(content: &NodeRef, titles: &[&str]) {
@@ -169,17 +191,81 @@ fn anchor(id: String) -> NodeRef {
     anchor
 }
 
+fn unwrap_node(node: &NodeRef) {
+    while let Some(child) = node.first_child() {
+        node.insert_before(child);
+    }
+    node.detach();
+}
+
+fn has_article_prose(node: &NodeRef) -> bool {
+    let paragraphs: usize = node
+        .select("p")
+        .map(|ps| ps.map(|p| normalize_text(&p.text_contents()).chars().count()).sum())
+        .unwrap_or(0);
+    paragraphs >= 80
+}
+
+fn looks_like_unlikely_header_wrapper(node: &NodeRef) -> bool {
+    if node.element_name() != Some("div") {
+        return false;
+    }
+    let naming = format!(
+        "{} {}",
+        node.attr_value("class").unwrap_or_default(),
+        node.attr_value("id").unwrap_or_default()
+    )
+    .to_ascii_lowercase();
+    if !naming.contains("header") {
+        return false;
+    }
+    let kept_by_readability = [
+        "and", "article", "body", "column", "content", "main", "mathjax", "shadow",
+    ]
+    .iter()
+    .any(|word| naming.contains(word));
+    !kept_by_readability
+}
+
 fn without_page_chrome(html: &str) -> Cow<'_, str> {
-    if !html.contains("mw-editsection") && !html.contains("example-header") {
+    if !html.contains("mw-editsection") && !html.contains("example-header") && !html.contains("header") {
         return Cow::Borrowed(html);
     }
     let document = parse_html_document(html);
-    let selectors = ".mw-editsection, .code-example > .example-header, mdn-code-example > .example-header";
+    let selectors =
+        ".mw-editsection, .code-example > .example-header, mdn-code-example > .example-header, ul.prev-next";
     let mut changed = false;
     if let Ok(nodes) = document.select(selectors) {
         for node in nodes.map(|n| n.as_node().clone()).collect::<Vec<_>>() {
             node.detach();
             changed = true;
+        }
+    }
+    if let Ok(containers) = document.select("main, [role=main], article") {
+        let containers: Vec<NodeRef> = containers.map(|n| n.as_node().clone()).collect();
+        for container in containers {
+            let children: Vec<NodeRef> = container.element_children();
+            let mut unwrapped_header = false;
+            for child in &children {
+                if looks_like_unlikely_header_wrapper(child) && has_article_prose(child) {
+                    unwrap_node(child);
+                    unwrapped_header = true;
+                    changed = true;
+                }
+            }
+            if unwrapped_header {
+                for child in container.element_children() {
+                    if child.element_name() == Some("div")
+                        && child
+                            .attr_value("class")
+                            .is_some_and(|c| c.to_ascii_lowercase().contains("body"))
+                        && child.select_first("section").is_ok()
+                    {
+                        unwrap_node(&child);
+                        changed = true;
+                    }
+                }
+            }
         }
     }
     if changed {
@@ -345,5 +431,68 @@ mod tests {
         assert!(!content.contains(">ts<"), "{content}");
         assert!(content.contains("let x = 1;"), "{content}");
         assert!(content.contains("let y: number = 2;"), "{content}");
+    }
+
+    #[test]
+    fn site_suffixed_titles_strip_duplicate_headings_and_prose_headers_stay() {
+        let html = r##"<html><head><title>Using promises - JavaScript | MDN</title></head><body>
+            <main id="content" class="layout__content">
+              <div class="layout__header reference-layout__header">
+                <h1>Using promises</h1>
+                <section class="content-section">
+                  <ul class="prev-next"><li><a href="/prev">Previous</a></li><li><a href="/next">Next</a></li></ul>
+                  <p>A Promise is an object representing the eventual completion or failure of an asynchronous operation in JavaScript.</p>
+                </section>
+              </div>
+              <aside class="layout__right-sidebar"><h2>In this article</h2><a href="#chaining">Chaining</a></aside>
+              <div class="layout__body reference-layout__body">
+                <section class="content-section">
+                  <h2 id="chaining">Chaining</h2>
+                  <p>A common need is to execute two or more asynchronous operations back to back, where each subsequent operation starts when the previous succeeds.</p>
+                  <p>With promises, we accomplish this by creating a promise chain that attaches callbacks to the returned promise object.</p>
+                </section>
+              </div>
+            </main>
+        </body></html>"##;
+        let page = readable_page(
+            html,
+            &UrlDesc {
+                url: "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises".to_string(),
+                ..Default::default()
+            },
+        );
+        let content = inner_html(&page.content.unwrap());
+        assert!(
+            content.contains("A Promise is an object"),
+            "intro paragraph inside layout__header was dropped: {content}"
+        );
+        assert!(content.contains("Chaining"), "{content}");
+        assert!(!content.contains("<h1"), "duplicate title heading remained: {content}");
+        assert!(!content.contains("Previous"), "prev-next chrome remained: {content}");
+    }
+
+    #[test]
+    fn mathml_elements_with_parsoid_ids_matching_unlikely_candidates_survive_readability() {
+        let paragraph =
+            "<p>The Fourier transform of a Chebyshev polynomial weighted by an inverse square root uses a fraction inside the rectangular function.</p>";
+        let html = format!(
+            r#"<html><head><title>Fourier transform</title></head><body><article>
+            {paragraph}{paragraph}
+            <p>Formula: <math class="mwe-math-element" xmlns="http://www.w3.org/1998/Math/MathML" data-mw='{{"body":{{"extsrc":"\\frac{{\\omega}}{{2}}"}}}}'><mrow id="mwRSc"><mfrac id="mwRSg"><mrow id="mwRSk"><mi id="mwRSo">ω</mi></mrow><mrow id="mwRSs"><mn id="mwRSw">2</mn></mrow></mfrac></mrow></math></p>
+            {paragraph}
+            </article></body></html>"#
+        );
+        let page = readable_page(
+            &html,
+            &UrlDesc {
+                url: "https://en.wikipedia.org/wiki/Fourier_transform".to_string(),
+                ..Default::default()
+            },
+        );
+        let content = inner_html(&page.content.unwrap());
+        assert!(
+            content.contains("<mn>2</mn>"),
+            "denominator with id=mwRSs was stripped: {content}"
+        );
     }
 }

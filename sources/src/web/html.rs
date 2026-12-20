@@ -26,6 +26,12 @@ pub(crate) fn read_blocks(node: &NodeRef, base_url: &str, assets: &HashSet<Strin
     blocks
 }
 
+fn is_empty_scheme_link(href: &str) -> bool {
+    Url::parse(href).is_ok_and(|url| {
+        url.cannot_be_a_base() && url.path().is_empty() && url.query().is_none() && url.fragment().is_none()
+    })
+}
+
 fn is_skipped(name: &str) -> bool {
     matches!(name, "script" | "style" | "noscript" | "template" | "head")
 }
@@ -120,6 +126,21 @@ fn is_block_level(name: &str) -> bool {
     is_container(name)
         || heading_level(name).is_some()
         || matches!(name, "ul" | "ol" | "pre" | "blockquote" | "dl" | "table" | "hr")
+}
+
+fn has_block_descendant(node: &NodeRef) -> bool {
+    for child in node.children() {
+        let Some(name) = child.element_name() else {
+            continue;
+        };
+        if is_skipped(name) || matches!(name, "a" | "code" | "samp" | "tt" | "math") {
+            continue;
+        }
+        if is_block_level(name) || has_block_descendant(&child) {
+            return true;
+        }
+    }
+    false
 }
 
 fn srcset_copies(srcset: &str) -> Vec<(&str, &str)> {
@@ -454,6 +475,18 @@ impl Blocks {
         self.pending.extend(id);
     }
 
+    fn push_block(&mut self, mut block: Block) {
+        if !self.run.is_empty() {
+            self.flush();
+        }
+        if !self.pending.is_empty() {
+            let mut anchors = std::mem::take(&mut self.pending);
+            anchors.append(&mut block.anchors);
+            block.anchors = anchors;
+        }
+        self.blocks.push(block);
+    }
+
     fn finish(mut self) -> Vec<Block> {
         self.flush();
         if let Some(last) = self.blocks.last_mut() {
@@ -529,6 +562,17 @@ impl<'a> Reader<'a> {
             return;
         }
         if is_inline(name) {
+            if !matches!(name, "a" | "code" | "samp" | "tt" | "math" | "img" | "br") && has_block_descendant(node) {
+                if let Some(id) = self.anchor_of(node) {
+                    if out.run.is_empty() {
+                        out.pending.push(id);
+                    } else {
+                        out.run.push(Inline::Anchor { id });
+                    }
+                }
+                self.blocks_into(node, out);
+                return;
+            }
             self.inline_node(node, &mut out.run, &mut out.space);
             return;
         }
@@ -595,7 +639,7 @@ impl<'a> Reader<'a> {
                 if entries.is_empty() {
                     return out.left_out(id);
                 }
-                out.push_named(id, BlockKind::Definitions { entries });
+                self.push_definitions(id, entries, out);
             }
             "table" => {
                 out.flush();
@@ -654,6 +698,43 @@ impl<'a> Reader<'a> {
             .map(Blocks::finish)
             .filter(|item| !item.is_empty())
             .collect()
+    }
+
+    fn push_definitions(&self, mut id: Option<String>, entries: Vec<Definition>, out: &mut Blocks) {
+        let first_term = entries
+            .iter()
+            .position(|entry| matches!(entry, Definition::Term { .. }))
+            .unwrap_or(entries.len());
+        let mut iter = entries.into_iter();
+        for entry in iter.by_ref().take(first_term) {
+            if let Definition::Description { blocks } = entry {
+                out.left_out(id.take());
+                for block in blocks {
+                    out.push_block(block);
+                }
+            }
+        }
+        let mut remaining: Vec<Definition> = iter.collect();
+        if remaining.is_empty() {
+            out.left_out(id);
+            return;
+        }
+        let last_description = remaining
+            .iter()
+            .rposition(|entry| matches!(entry, Definition::Description { .. }));
+        let trailing = match last_description {
+            Some(index) => remaining.split_off(index + 1),
+            None => std::mem::take(&mut remaining),
+        };
+        if !remaining.is_empty() {
+            out.push_named(id.take(), BlockKind::Definitions { entries: remaining });
+        }
+        for entry in trailing {
+            if let Definition::Term { content } = entry {
+                out.push_named(id.take(), BlockKind::Paragraph { content });
+            }
+        }
+        out.left_out(id);
     }
 
     fn definitions_into(&self, list: &NodeRef, entries: &mut Vec<Definition>) {
@@ -804,13 +885,18 @@ impl<'a> Reader<'a> {
             "a" => {
                 let href = node.attr_value("href").unwrap_or_default();
                 let href = href.trim();
-                if href.is_empty() || runs_a_script(href) {
+                if href.is_empty() || runs_a_script(href) || is_empty_scheme_link(href) {
+                    self.inline_children(node, run, space);
+                    return;
+                }
+                let resolved = self.resolve(href);
+                if self.base.is_some() && Url::parse(&resolved).is_err() {
                     self.inline_children(node, run, space);
                     return;
                 }
                 if let Some((content, trailing)) = self.marked_up(node, run, space) {
                     run.push(Inline::Link {
-                        href: self.resolve(href),
+                        href: resolved,
                         content,
                     });
                     append_inlines(run, trailing);
@@ -1094,6 +1180,34 @@ mod tests {
                 r##"<h2 id="more-on-lists">5.1. More on Lists<a class="headerlink" href="#more-on-lists" title="Link to this heading">¶</a></h2>"##
             ),
             r##"<h2 id="more-on-lists">5.1. More on Lists</h2>"##
+        );
+    }
+
+    #[test]
+    fn blocks_inside_inline_wrappers_keep_their_paragraph_breaks() {
+        assert_eq!(
+            read(r#"<span>July 2023<p>First paragraph.</p><p>Second paragraph.</p></span>"#),
+            "<p>July 2023</p><p>First paragraph.</p><p>Second paragraph.</p>"
+        );
+    }
+
+    #[test]
+    fn definition_lists_without_leading_terms_or_trailing_descriptions_stay_valid_html() {
+        assert_eq!(
+            read(r#"<dl id="eq-1"><dd><p>Equation</p></dd></dl>"#),
+            r#"<div id="eq-1"></div><p>Equation</p>"#
+        );
+        assert_eq!(
+            read(r#"<dl><dd>Before</dd><dt>Term</dt><dd>Body</dd><dt>Trailing</dt></dl>"#),
+            "<p>Before</p><dl><dt>Term</dt><dd><p>Body</p></dd></dl><p>Trailing</p>"
+        );
+    }
+
+    #[test]
+    fn empty_scheme_links_unwrap_to_their_text() {
+        assert_eq!(
+            read(r#"<p>Email: <a href="mailto:">author@example.com</a> and <a href="tel:">555</a>.</p>"#),
+            "<p>Email: author@example.com and 555.</p>"
         );
     }
 }

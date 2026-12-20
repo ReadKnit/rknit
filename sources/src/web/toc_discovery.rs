@@ -175,6 +175,93 @@ fn is_file(url: &Url) -> bool {
         .is_some_and(|(_, extension)| FILE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()))
 }
 
+const NON_ARTICLE_WIKI_NAMESPACES: [&str; 20] = [
+    "special",
+    "talk",
+    "user",
+    "user_talk",
+    "wikipedia",
+    "wikipedia_talk",
+    "file",
+    "file_talk",
+    "mediawiki",
+    "mediawiki_talk",
+    "template",
+    "template_talk",
+    "help",
+    "help_talk",
+    "category",
+    "category_talk",
+    "portal",
+    "portal_talk",
+    "module",
+    "module_talk",
+];
+
+fn wiki_namespace(url: &Url) -> Option<String> {
+    let title = url.path().strip_prefix("/wiki/").map(str::to_string).or_else(|| {
+        url.query_pairs()
+            .find(|(key, _)| key == "title")
+            .map(|(_, value)| value.into_owned())
+    })?;
+    let (prefix, rest) = title.split_once(':')?;
+    if rest.is_empty() {
+        return None;
+    }
+    Some(prefix.replace(' ', "_").to_ascii_lowercase())
+}
+
+fn is_utility_url(target: &Url, page_url: Option<&Url>) -> bool {
+    for (key, value) in target.query_pairs() {
+        match key.as_ref() {
+            "action"
+                if matches!(
+                    value.as_ref(),
+                    "edit"
+                        | "history"
+                        | "info"
+                        | "raw"
+                        | "submit"
+                        | "delete"
+                        | "watch"
+                        | "unwatch"
+                        | "purge"
+                        | "protect"
+                        | "credits"
+                ) =>
+            {
+                return true;
+            }
+            "diff" | "oldid" | "mobileaction" | "returnto" => return true,
+            "printable" if value.eq_ignore_ascii_case("yes") => return true,
+            _ => {}
+        }
+    }
+    if let Some(ns) = wiki_namespace(target) {
+        if NON_ARTICLE_WIKI_NAMESPACES.contains(&ns.as_str()) {
+            let same_namespace = page_url.and_then(wiki_namespace).is_some_and(|page_ns| page_ns == ns);
+            if !same_namespace {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_edit_log_feed(url: &str) -> bool {
+    let Ok(parsed) = Url::parse(url) else {
+        return false;
+    };
+    let title = parsed
+        .query_pairs()
+        .find(|(key, _)| key == "title")
+        .map(|(_, value)| value.to_ascii_lowercase());
+    title.is_some_and(|t| t.starts_with("special:recentchanges") || t.starts_with("special:log"))
+        || parsed
+            .query_pairs()
+            .any(|(key, value)| key == "action" && value.eq_ignore_ascii_case("history"))
+}
+
 fn host_without_www(url: &Url) -> Option<&str> {
     url.host_str().map(|host| host.strip_prefix("www.").unwrap_or(host))
 }
@@ -197,7 +284,9 @@ impl Page {
 
     pub(crate) fn chapter_address(&self, href: &str) -> Option<String> {
         self.page_address(href).filter(|address| {
-            Url::parse(address).is_ok_and(|target| host_without_www(&target) == host_without_www(&self.url))
+            Url::parse(address).is_ok_and(|target| {
+                host_without_www(&target) == host_without_www(&self.url) && !is_utility_url(&target, Some(&self.url))
+            })
         })
     }
 }
@@ -666,6 +755,9 @@ fn feed_entries(xml: &str, feed_url: &str) -> Option<(String, Vec<UrlDesc>)> {
             })
         };
         if let Some(url) = link.and_then(|link| base.join(link).ok()) {
+            if is_utility_url(&url, None) {
+                continue;
+            }
             urls.push(UrlDesc {
                 url: url.to_string(),
                 title: child_text(entry, "title").map(normalize_text).unwrap_or_default(),
@@ -698,6 +790,7 @@ fn toc_candidates_from_feeds(doc: &NodeRef, downloader: &dyn Downloader) -> Vec<
 
     feed_urls
         .iter()
+        .filter(|feed_url| !is_edit_log_feed(feed_url))
         .filter_map(|feed_url| {
             let xml = downloader.download_url_content_as_string(feed_url).ok()?;
             feed_candidate(xml.as_str(), feed_url)
@@ -1261,6 +1354,60 @@ mod tests {
         assert_eq!(
             (candidates.len(), candidates[0].label.as_str(), candidates[0].url_count),
             (1, "Blog", 2)
+        );
+    }
+
+    #[test]
+    fn wiki_utility_links_and_recent_changes_feeds_are_excluded_from_toc_discovery() {
+        let html = r#"<html><head>
+            <link rel="alternate" type="application/atom+xml" title="Recent changes" href="/w/index.php?title=Special:RecentChanges&amp;feed=atom">
+            <link rel="alternate" type="application/atom+xml" title="Articles" href="/articles.xml">
+        </head><body>
+            <header><ul>
+                <li><a href="/wiki/Special:Random">Random</a></li>
+                <li><a href="/wiki/Wikipedia:About">About</a></li>
+                <li><a href="/wiki/Portal:Current_events">Current events</a></li>
+                <li><a href="/w/index.php?title=Special:UserLogin&amp;returnto=Fourier">Log in</a></li>
+            </ul></header>
+            <nav><ul>
+                <li><a href="/w/index.php?title=Fourier&amp;action=edit">Edit</a></li>
+                <li><a href="/w/index.php?title=Fourier&amp;action=history">View history</a></li>
+                <li><a href="/wiki/Category:Articles_with_short_description">Short desc</a></li>
+            </ul></nav>
+            <aside><ul>
+                <li><a href="/wiki/Fourier_transform">Fourier transform</a></li>
+                <li><a href="/wiki/Fourier_series">Fourier series</a></li>
+                <li><a href="/wiki/Fast_Fourier_transform">Fast Fourier transform</a></li>
+            </ul></aside>
+        </body></html>"#;
+        let site = SavedPages(HashMap::from([
+            (
+                "https://en.wikipedia.org/w/index.php?title=Special:RecentChanges&feed=atom",
+                r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Recent changes</title>
+                    <entry><title>Talk:Foo</title><link href="/w/index.php?title=Talk:Foo&amp;diff=2&amp;oldid=1"/></entry>
+                </feed>"#,
+            ),
+            (
+                "https://en.wikipedia.org/articles.xml",
+                r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Articles</title>
+                    <entry><title>Diff</title><link href="/w/index.php?title=Foo&amp;diff=2&amp;oldid=1"/></entry>
+                    <entry><title>Laplace transform</title><link href="/wiki/Laplace_transform"/></entry>
+                </feed>"#,
+            ),
+        ]));
+        let candidates = discover_toc(html, "https://en.wikipedia.org/wiki/Fourier_transform", &site);
+        let urls: Vec<&str> = candidates
+            .iter()
+            .flat_map(|c| c.urls.iter().map(|u| u.url.as_str()))
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                "https://en.wikipedia.org/wiki/Fourier_transform",
+                "https://en.wikipedia.org/wiki/Fourier_series",
+                "https://en.wikipedia.org/wiki/Fast_Fourier_transform",
+                "https://en.wikipedia.org/wiki/Laplace_transform",
+            ]
         );
     }
 }
