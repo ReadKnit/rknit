@@ -412,6 +412,20 @@ test('a long Retry-After during discovery stops later requests to the same origi
   assert.deepEqual(held, [['https://handbook.example', undefined]]);
 });
 
+test('an oversized or non-finite Retry-After does not abort WebAssembly', () => {
+  for (const retryAfter of [1e20, Infinity]) {
+    const asked = [];
+    const loader = {
+      page(url) {
+        asked.push(url);
+        throw Object.assign(new Error('slow down'), { status: 429, retryAfter });
+      },
+    };
+    discoverToc('<link rel="contents" href="/toc.html">', HANDBOOK, true, loader);
+    assert.ok(asked.length >= 1);
+  }
+});
+
 test('pagesAgain resolves refetch URLs from a stored origin without downloading chapters', () => {
   const url = `${HANDBOOK}toc.html`;
   const [toc] = discoverToc(savedHandbook().page(url), url, false, savedHandbook());

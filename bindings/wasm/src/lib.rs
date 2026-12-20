@@ -207,9 +207,9 @@ fn caught(thrown: JsValue) -> Error {
     let number = |name: &str| {
         field(name)
             .and_then(|number| number.as_f64())
-            .filter(|number| *number >= 0.0)
+            .filter(|number| number.is_finite() && *number >= 0.0)
     };
-    let retry_after = number("retryAfter").map(Duration::from_secs_f64);
+    let retry_after = number("retryAfter").map(|seconds| Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX));
     match number("status") {
         Some(status) => {
             let answered = Error::of_http_status(reason, status as u16, retry_after);

@@ -56,8 +56,10 @@ fn read(input: &mut dyn Read, max: usize) -> Result<Value> {
 
 fn write(out: &mut dyn Write, message: &Value) -> Result<()> {
     let bytes = message.to_string();
-    out.write_all(&(bytes.len() as u32).to_ne_bytes())?;
-    out.write_all(bytes.as_bytes())?;
+    let mut frame = Vec::with_capacity(4 + bytes.len());
+    frame.extend_from_slice(&(bytes.len() as u32).to_ne_bytes());
+    frame.extend_from_slice(bytes.as_bytes());
+    out.write_all(&frame)?;
     out.flush()?;
     Ok(())
 }
@@ -113,15 +115,6 @@ pub fn serve() -> Result<()> {
         fs::remove_file(&path)?;
     }
     let listener = UnixListener::bind(&path)?;
-    let (send, replies) = mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        for (index, client) in listener.incoming().enumerate() {
-            let Ok(client) = client else { break };
-            if let Err(error) = relay(client, index as u64 + 1, &replies) {
-                eprintln!("{}", error.cause);
-            }
-        }
-    });
     let mut ready = json!({ "ready": true });
     // Only an actual sharing session can claim the default. Never redirect
     // existing clients when another profile starts or the first goes offline.
@@ -133,6 +126,15 @@ pub fn serve() -> Result<()> {
         );
     }
     write(&mut std::io::stdout(), &ready)?;
+    let (send, replies) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        for (index, client) in listener.incoming().enumerate() {
+            let Ok(client) = client else { break };
+            if let Err(error) = relay(client, index as u64 + 1, &replies) {
+                eprintln!("{}", error.cause);
+            }
+        }
+    });
     while let Ok(response) = read(&mut input, 64 * 1024 * 1024) {
         if send.send(response).is_err() {
             break;
