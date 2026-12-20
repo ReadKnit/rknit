@@ -326,6 +326,7 @@ mod tests {
             <h1>Fourier transform</h1>
             <h2>Definition<span class="mw-editsection">[<a href="/w/index.php?action=edit">edit</a>]</span></h2>
             <div class="code-example"><div class="example-header"><span class="language-name">js</span></div><pre><code>let x = 1;</code></pre></div>
+            <mdn-code-example><div class="example-header"><span class="language-name">ts</span></div><pre><code>let y: number = 2;</code></pre></mdn-code-example>
             {paragraph}{paragraph}{paragraph}
             </article></body></html>"#
         );
@@ -341,6 +342,8 @@ mod tests {
         let content = inner_html(&page.content.unwrap());
         assert!(!content.contains("edit"), "{content}");
         assert!(!content.contains(">js<"), "{content}");
+        assert!(!content.contains(">ts<"), "{content}");
         assert!(content.contains("let x = 1;"), "{content}");
+        assert!(content.contains("let y: number = 2;"), "{content}");
     }
 }
