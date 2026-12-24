@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -91,17 +91,20 @@ pub fn request(profile: Option<&str>, query: &Query) -> Result<Value> {
     answer.get("result").cloned().ok_or_else(|| invalid("missing result"))
 }
 
-fn relay(mut client: UnixStream, id: u64, replies: &mpsc::Receiver<Value>) -> Result<()> {
+// The host serves one client at a time. Give each request its own reply channel
+// so a late or duplicate reply can neither block Chrome nor extend the timeout.
+type Pending = Mutex<Option<(u64, mpsc::Sender<Value>)>>;
+
+fn relay(mut client: UnixStream, id: u64, pending: &Pending) -> Result<()> {
     client.set_read_timeout(Some(TIMEOUT))?;
     client.set_write_timeout(Some(TIMEOUT))?;
     let query: Query = serde_json::from_value(read(&mut client, MAX_QUERY)?).map_err(invalid)?;
-    write(&mut std::io::stdout(), &json!({ "id": id, "query": query }))?;
-    loop {
-        let response = replies.recv_timeout(TIMEOUT).map_err(invalid)?;
-        if response["id"] == id {
-            return write(&mut client, &response);
-        }
-    }
+    let (send, replies) = mpsc::channel();
+    *pending.lock().map_err(invalid)? = Some((id, send));
+    let response = write(&mut std::io::stdout(), &json!({ "id": id, "query": query }))
+        .and_then(|()| replies.recv_timeout(TIMEOUT).map_err(invalid));
+    pending.lock().map_err(invalid)?.take();
+    write(&mut client, &response?)
 }
 
 pub fn serve() -> Result<()> {
@@ -116,6 +119,10 @@ pub fn serve() -> Result<()> {
     }
     let listener = UnixListener::bind(&path)?;
     let mut ready = json!({ "ready": true });
+    if hello["protocol"] == 1 {
+        ready["protocol"] = json!(1);
+        ready["capabilities"] = json!(["collections"]);
+    }
     // Only an actual sharing session can claim the default. Never redirect
     // existing clients when another profile starts or the first goes offline.
     if hello["remember"] == true {
@@ -126,18 +133,22 @@ pub fn serve() -> Result<()> {
         );
     }
     write(&mut std::io::stdout(), &ready)?;
-    let (send, replies) = mpsc::sync_channel(1);
+    let pending = Arc::new(Pending::default());
+    let requests = Arc::clone(&pending);
     std::thread::spawn(move || {
         for (index, client) in listener.incoming().enumerate() {
             let Ok(client) = client else { break };
-            if let Err(error) = relay(client, index as u64 + 1, &replies) {
+            if let Err(error) = relay(client, index as u64 + 1, &requests) {
                 eprintln!("{}", error.cause);
             }
         }
     });
     while let Ok(response) = read(&mut input, 64 * 1024 * 1024) {
-        if send.send(response).is_err() {
-            break;
+        let mut active = pending.lock().map_err(invalid)?;
+        if active.as_ref().is_some_and(|(id, _)| response["id"] == *id) {
+            if let Some((_, send)) = active.take() {
+                let _ = send.send(response);
+            }
         }
     }
     fs::remove_file(path)?;

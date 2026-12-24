@@ -25,6 +25,7 @@ if ! cargo fmt --all -- --check > /dev/null; then
   exit 1
 fi
 scripts/build_wasm.sh
+node --test bindings/wasm/tests/*.test.mjs
 
 if [ -n "$(git status --porcelain -- .)" ]; then
   echo "Working tree has uncommitted changes: commit them and wait for ${repository} to sync before releasing" >&2

@@ -23,6 +23,38 @@ fn receive(pipe: &mut impl Read) -> Value {
 }
 
 #[test]
+fn advertises_collections_and_exits_even_with_unsolicited_replies() {
+    let folder = TempDir::new_in("/tmp").unwrap();
+    let mut host = Command::new(env!("CARGO_BIN_EXE_rknit"))
+        .arg("browser-host")
+        .env("HOME", folder.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = host.stdin.take().unwrap();
+    send(&mut input, json!({"profile":PROFILE,"protocol":1}));
+    assert_eq!(
+        receive(host.stdout.as_mut().unwrap()),
+        json!({"ready":true,"protocol":1,"capabilities":["collections"]})
+    );
+    for id in 1..4 {
+        send(&mut input, json!({"id":id,"result":[]}));
+    }
+    drop(input);
+    for _ in 0..200 {
+        if let Some(status) = host.try_wait().unwrap() {
+            assert!(status.success());
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let _ = host.kill();
+    let _ = host.wait();
+    panic!("unsolicited replies blocked shutdown");
+}
+
+#[test]
 fn only_requested_reads_reach_chrome_and_disconnect_does_not_fall_back() {
     let folder = TempDir::new_in("/tmp").unwrap();
     let home = folder.path();
@@ -79,6 +111,7 @@ fn only_requested_reads_reach_chrome_and_disconnect_does_not_fall_back() {
         call(id, "read_section");
         let asked = receive(&mut output);
         assert_eq!(asked["query"], json!({"method":"read_section","id":7,"section":1}));
+        send(&mut input, json!({"id":0,"error":"late reply"}));
         send(
             &mut input,
             json!({"id":asked["id"],"result":{"title":format!("Chapter {id}"),"blocks":[],"sections":[],"attribution":{}}}),
