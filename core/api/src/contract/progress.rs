@@ -21,11 +21,17 @@ pub trait ProgressTracker: Sync + Send {
     fn did_download(&self, download: Download);
     fn did_fail(&self, download: Download, error: Error) -> Result<()>;
 
-    fn will_download_pages(&self, count: u16);
-    fn will_download_images(&self, count: u16);
+    fn will_download_pages(&self, count: u32);
+    fn will_download_images(&self, count: u32);
 
     fn is_cancelled(&self) -> bool {
         false
+    }
+
+    /// Return false to skip snapshot preparation and defer site policy lookups.
+    /// Existing observers may implement only read_so_far.
+    fn takes_snapshots(&self) -> bool {
+        true
     }
 
     fn read_so_far(&self, _so_far: &dyn Fn() -> Document) {}
@@ -34,12 +40,15 @@ pub trait ProgressTracker: Sync + Send {
 pub struct NullTracker;
 
 impl ProgressTracker for NullTracker {
+    fn takes_snapshots(&self) -> bool {
+        false
+    }
     fn did_download(&self, _download: Download) {}
     fn did_fail(&self, _download: Download, error: Error) -> Result<()> {
         Err(error)
     }
-    fn will_download_pages(&self, _count: u16) {}
-    fn will_download_images(&self, _count: u16) {}
+    fn will_download_pages(&self, _count: u32) {}
+    fn will_download_images(&self, _count: u32) {}
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
@@ -118,6 +127,10 @@ impl Following {
 }
 
 impl ProgressTracker for Following {
+    fn takes_snapshots(&self) -> bool {
+        false
+    }
+
     fn did_download(&self, download: Download) {
         self.finished(download, None);
     }
@@ -131,12 +144,12 @@ impl ProgressTracker for Following {
         }
     }
 
-    fn will_download_pages(&self, count: u16) {
-        self.so_far().pages.coming += count as u32;
+    fn will_download_pages(&self, count: u32) {
+        self.so_far().pages.coming += count;
     }
 
-    fn will_download_images(&self, count: u16) {
-        self.so_far().images.coming += count as u32;
+    fn will_download_images(&self, count: u32) {
+        self.so_far().images.coming += count;
     }
 }
 

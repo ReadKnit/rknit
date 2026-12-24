@@ -156,7 +156,7 @@ enum Command {
         #[arg(help = "Book ID from `rknit list`")]
         id: i64,
         #[arg(help = "Section number from the book's outline (starting at 1)")]
-        section: u16,
+        section: u32,
     },
     #[command(about = "Update only the book metadata fields you specify")]
     Edit {

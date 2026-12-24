@@ -129,6 +129,7 @@ impl Origin {
 
     pub fn source_of(&self, listed: &[UrlDesc], downloader: Arc<dyn Downloader>) -> WebSource {
         WebSource {
+            excluded: self.excluded.clone(),
             follow_internal_links: self.follow_internal_links,
             ..WebSource::new(self.kept(listed), downloader)
         }

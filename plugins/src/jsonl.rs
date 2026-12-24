@@ -1,5 +1,5 @@
 use crate::html::{image_src_as_is, Html};
-use rknit_api::contract::{plain_text, safe_export_stem, sections_in_order, Error, Rendering, Result};
+use rknit_api::contract::{plain_text, safe_export_stem, sections_in_order, Error, Rendering, Result, SECTION_NUMBERS};
 use rknit_api::ir::Document;
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
 use serde_json::json;
@@ -29,7 +29,7 @@ impl RendererPlugin for Jsonl {
             image_src: &image_src_as_is,
         };
         let mut lines = String::new();
-        for (section, order) in sections_in_order(document).into_iter().zip(1u16..) {
+        for (section, order) in sections_in_order(document).into_iter().zip(SECTION_NUMBERS) {
             let record = json!({
                 "title": section.title,
                 "by_line": section.attribution.author,

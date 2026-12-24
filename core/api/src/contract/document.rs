@@ -1,5 +1,17 @@
 use crate::ir::{Block, BlockKind, Definition, Document, Inline, Missing, MissingKind, Section};
 
+/// One-based section numbers in document order, including nested sections.
+pub const SECTION_NUMBERS: std::ops::RangeInclusive<u32> = 1..=u32::MAX;
+
+/// Check that every section has a number without allocating a flattened copy.
+pub fn section_count(document: &Document) -> super::Result<u32> {
+    fn count(sections: &[Section]) -> usize {
+        sections.len() + sections.iter().map(|section| count(&section.sections)).sum::<usize>()
+    }
+    u32::try_from(count(&document.sections))
+        .map_err(|_| super::Error::new("Too many sections for 32-bit section numbers"))
+}
+
 pub fn sections_in_order(document: &Document) -> Vec<&Section> {
     fn collect<'a>(sections: &'a [Section], out: &mut Vec<&'a Section>) {
         for section in sections {
@@ -20,9 +32,12 @@ pub fn missing_page<'a>(document: &'a Document, section: &Section) -> Option<&'a
 }
 
 pub fn has_no_page(document: &Document) -> bool {
-    sections_in_order(document)
-        .into_iter()
-        .all(|section| missing_page(document, section).is_some())
+    fn all_missing(document: &Document, sections: &[Section]) -> bool {
+        sections
+            .iter()
+            .all(|section| missing_page(document, section).is_some() && all_missing(document, &section.sections))
+    }
+    all_missing(document, &document.sections)
 }
 
 pub fn anchor_id(raw: &str) -> String {
@@ -90,22 +105,38 @@ pub(super) fn visit_content(blocks: &[Block], visit_block: &mut impl FnMut(&Bloc
 }
 
 pub fn visit_inlines_mut(blocks: &mut [Block], visit: &mut impl FnMut(&mut Inline)) {
-    visit_runs_mut(blocks, &mut |content| {
+    visit_content_mut(blocks, &mut |_| {}, visit);
+}
+
+/// Visit each block before descending into its nested blocks and inlines.
+pub fn visit_content_mut(
+    blocks: &mut [Block],
+    visit_block: &mut impl FnMut(&mut Block),
+    visit: &mut impl FnMut(&mut Inline),
+) {
+    visit_runs_mut(blocks, visit_block, &mut |content| {
         content.iter_mut().for_each(|inline| visit_inline_mut(inline, visit))
     });
 }
 
-pub(super) fn visit_runs_mut(blocks: &mut [Block], visit: &mut impl FnMut(&mut Vec<Inline>)) {
+pub(super) fn visit_runs_mut(
+    blocks: &mut [Block],
+    visit_block: &mut impl FnMut(&mut Block),
+    visit: &mut impl FnMut(&mut Vec<Inline>),
+) {
     for block in blocks {
+        visit_block(block);
         match &mut block.kind {
             BlockKind::Heading { content, .. } | BlockKind::Paragraph { content } => visit(content),
-            BlockKind::List { items, .. } => items.iter_mut().for_each(|item| visit_runs_mut(item, visit)),
-            BlockKind::Quote { blocks } => visit_runs_mut(blocks, visit),
+            BlockKind::List { items, .. } => items
+                .iter_mut()
+                .for_each(|item| visit_runs_mut(item, visit_block, visit)),
+            BlockKind::Quote { blocks } => visit_runs_mut(blocks, visit_block, visit),
             BlockKind::Definitions { entries } => {
                 for entry in entries {
                     match entry {
                         Definition::Term { content } => visit(content),
-                        Definition::Description { blocks } => visit_runs_mut(blocks, visit),
+                        Definition::Description { blocks } => visit_runs_mut(blocks, visit_block, visit),
                     }
                 }
             }

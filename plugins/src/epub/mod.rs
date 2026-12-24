@@ -8,12 +8,13 @@ mod toc_ncx;
 mod test_fixtures;
 
 use crate::html::Html;
+use crate::sections::section_label;
 use chapter::chapter_xhtml;
 use content_opf::content_opf;
 use nav::nav_xhtml;
 use rknit_api::contract::{
     missing_page, safe_export_stem, sections_in_order, visit_inlines_mut, Error, Links, Output, Rendering, Result,
-    ZipArchive,
+    ZipArchive, SECTION_NUMBERS,
 };
 use rknit_api::ir::{Asset, Document, ImageSource, Inline, MimeType, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
@@ -43,24 +44,17 @@ const NAV_PATH: &str = "nav.xhtml";
 
 const NCX_PATH: &str = "toc.ncx";
 
-fn chapter_file_name(display_order: u16) -> String {
+fn chapter_file_name(display_order: u32) -> String {
     format!("file-{}.html", display_order)
 }
 
-fn chapter_rel_path(display_order: u16) -> String {
+fn chapter_rel_path(display_order: u32) -> String {
     format!("{}/{}", TEXTS_FOLDER, chapter_file_name(display_order))
 }
 
-fn section_label(section: &Section, order: u16) -> String {
-    if section.title.trim().is_empty() {
-        format!("Section {}", order)
-    } else {
-        section.title.clone()
-    }
-}
-
 pub fn chapter_paths(document: &Document) -> Vec<String> {
-    (1..=sections_in_order(document).len() as u16)
+    SECTION_NUMBERS
+        .take(sections_in_order(document).len())
         .map(chapter_rel_path)
         .collect()
 }
@@ -81,9 +75,10 @@ impl EpubPackage {
             output.write(&asset.path, &asset.data)?;
         }
 
-        let links = Links::new(document, |order, _| chapter_file_name(order));
+        let sections = sections_in_order(document);
+        let links = Links::from_sections(&sections, |order, _| chapter_file_name(order));
         let stylesheets = [format!("../{}", READER_CSS_PATH), format!("../{}", BOOK_CSS_PATH)];
-        for (section, order) in sections_in_order(document).into_iter().zip(1..) {
+        for (section, order) in sections.iter().zip(SECTION_NUMBERS) {
             let file = chapter_file_name(order);
             let content = Html {
                 href: &|href| links.localize(href, &file),
@@ -106,7 +101,10 @@ impl EpubPackage {
             )?;
         }
 
-        output.write("content.opf", content_opf(document, self.cover.as_ref()).as_bytes())?;
+        output.write(
+            "content.opf",
+            content_opf(document, &sections, self.cover.as_ref()).as_bytes(),
+        )?;
         output.write(NAV_PATH, nav_xhtml(document).as_bytes())?;
         output.write(NCX_PATH, toc_ncx(document).as_bytes())
     }
@@ -224,6 +222,20 @@ mod tests {
     use super::*;
     use rknit_api::contract::Memory;
     use rknit_api::ir::{Attribution, Details};
+
+    #[test]
+    fn chapter_paths_and_links_use_the_same_number_past_16_bits() {
+        let mut document = Document::default();
+        document.sections.resize(65_536, Section::default());
+        let source = "https://example.org/last";
+        document.sections.last_mut().unwrap().attribution.source = source.to_string();
+
+        let paths = chapter_paths(&document);
+        assert_eq!(paths.len(), 65_536);
+        assert_eq!(paths[65_535], "Texts/file-65536.html");
+        let links = Links::new(&document, |order, _| chapter_rel_path(order));
+        assert_eq!(links.localize(source, &paths[0]), paths[65_535]);
+    }
 
     #[test]
     fn a_package_is_well_formed_whatever_its_book_says_and_a_section_without_a_title_is_named_by_its_place() {

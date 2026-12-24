@@ -67,6 +67,7 @@ export interface Attribution {
 }
 
 export interface Document {
+  revision?: string;
   details: Details;
   identifier: string;
   date: { day: number; month: number; year: number };
@@ -175,10 +176,10 @@ extern "C" {
     fn did_fail(this: &FetchObserver, download: JsValue, reason: &str) -> std::result::Result<bool, JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = willDownloadPages)]
-    fn will_download_pages(this: &FetchObserver, count: u16) -> std::result::Result<(), JsValue>;
+    fn will_download_pages(this: &FetchObserver, count: u32) -> std::result::Result<(), JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = willDownloadImages)]
-    fn will_download_images(this: &FetchObserver, count: u16) -> std::result::Result<(), JsValue>;
+    fn will_download_images(this: &FetchObserver, count: u32) -> std::result::Result<(), JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = wantsReadSoFar)]
     fn wants_read_so_far(this: &FetchObserver) -> std::result::Result<bool, JsValue>;
@@ -330,11 +331,11 @@ impl ProgressTracker for Progress {
         }
     }
 
-    fn will_download_pages(&self, count: u16) {
+    fn will_download_pages(&self, count: u32) {
         self.told(self.observer.will_download_pages(count));
     }
 
-    fn will_download_images(&self, count: u16) {
+    fn will_download_images(&self, count: u32) {
         self.told(self.observer.will_download_images(count));
     }
 
@@ -381,6 +382,7 @@ struct FetchRequest {
 impl FetchRequest {
     fn source(&self, loader: PageLoader) -> WebSource {
         WebSource {
+            excluded: Origin::of(&self.source).unwrap_or_default().excluded,
             follow_internal_links: self.follow_internal_links,
             ..WebSource::new(self.urls.clone(), Arc::new(Loader(loader)))
         }
@@ -635,10 +637,10 @@ impl Library {
 
     #[wasm_bindgen(unchecked_return_type = "Section")]
     pub fn section(&self, id: f64, order: f64) -> Answer<JsValue> {
-        if order < 1.0 || order > u16::MAX as f64 || order.fract() != 0.0 {
+        if order < 1.0 || order > u32::MAX as f64 || order.fract() != 0.0 {
             return Err(thrown(Error::new("Invalid section number")));
         }
-        to_js(&self.0.section(id as i64, order as u16).map_err(thrown)?)
+        to_js(&self.0.section(id as i64, order as u32).map_err(thrown)?)
     }
 
     #[wasm_bindgen(unchecked_return_type = "Document['assets'][number] | null")]
@@ -648,7 +650,10 @@ impl Library {
 
     #[wasm_bindgen(unchecked_return_type = "Document")]
     pub fn document(&self, id: f64) -> Answer<JsValue> {
-        with_bytes(&self.0.document(id as i64).map_err(thrown)?)
+        let (document, revision) = self.0.document_for_retry(id as i64).map_err(thrown)?;
+        let value = with_bytes(&document)?;
+        Reflect::set(&value, &"revision".into(), &revision.into())?;
+        Ok(value)
     }
 
     #[wasm_bindgen(js_name = storeMissingRead, unchecked_return_type = "Document[\"missing\"]")]
@@ -657,8 +662,13 @@ impl Library {
         id: f64,
         #[wasm_bindgen(unchecked_param_type = "Document")] document: JsValue,
     ) -> Answer<JsValue> {
+        let revision = Reflect::get(&document, &"revision".into())?
+            .as_string()
+            .ok_or_else(|| thrown(Error::new("Retry requires a document loaded from the library")))?;
         let document: Document = from_js(document)?;
-        self.0.store_missing_read(id as i64, &document).map_err(thrown)?;
+        self.0
+            .store_missing_read(id as i64, &document, &revision)
+            .map_err(thrown)?;
         to_js(&document.missing)
     }
 
@@ -778,10 +788,15 @@ pub fn read_missing_of(
     loader: PageLoader,
     observer: FetchObserver,
 ) -> Answer<JsValue> {
+    let revision = Reflect::get(&document, &"revision".into())?;
     let mut document: Document = from_js(document)?;
     let source = WebSource::new(vec![], Arc::new(Loader(loader)));
     followed(observer, |progress| source.read_missing(&mut document, progress))?;
-    with_bytes(&document)
+    let value = with_bytes(&document)?;
+    if !revision.is_undefined() {
+        Reflect::set(&value, &"revision".into(), &revision)?;
+    }
+    Ok(value)
 }
 
 #[wasm_bindgen(js_name = errorCodeForHttpStatus, unchecked_return_type = "ErrorCode")]

@@ -20,7 +20,8 @@ pub struct Page {
 
 pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
     let html = with_formulas_as_mathml(html);
-    let html = without_page_chrome(html.as_ref());
+    let page = parse_html_document(&html);
+    let html = without_page_chrome(&html, &page);
     let html = html.as_ref();
     let product = readable_rs::extract(
         html,
@@ -31,11 +32,7 @@ pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
         },
     );
     let page_title = normalize_text(product.title.as_str());
-    let page = parse_html_document(html);
-    let content = product
-        .content
-        .as_ref()
-        .map(|content| content_root(parse_html_document(&readable_rs::NodeExt::inner_html(content))));
+    let content = product.content;
     let mut description = normalize_text(product.excerpt.as_str());
     let content = content.map(|taken| {
         let content = main_content(&taken);
@@ -74,6 +71,7 @@ pub fn readable_page(html: &str, url_desc: &UrlDesc) -> Page {
     }
 }
 
+#[cfg(test)]
 fn content_root(document: NodeRef) -> NodeRef {
     document
         .select_first("body")
@@ -227,11 +225,10 @@ fn looks_like_unlikely_header_wrapper(node: &NodeRef) -> bool {
     !kept_by_readability
 }
 
-fn without_page_chrome(html: &str) -> Cow<'_, str> {
+fn without_page_chrome<'a>(html: &'a str, document: &NodeRef) -> Cow<'a, str> {
     if !html.contains("mw-editsection") && !html.contains("example-header") && !html.contains("header") {
         return Cow::Borrowed(html);
     }
-    let document = parse_html_document(html);
     let selectors =
         ".mw-editsection, .code-example > .example-header, mdn-code-example > .example-header, ul.prev-next";
     let mut changed = false;

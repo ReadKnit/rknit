@@ -248,7 +248,7 @@ pub fn resolve_tokenizer_spec(spec: &str) -> Result<ResolvedTokenizer> {
             .collect();
         let digest = fnv1a_hex(trimmed.as_bytes());
         return Ok(ResolvedTokenizer::Remote {
-            cache_file: cache_filename(&format!("{}-{}", name, &digest[..8]), format),
+            cache_file: cache_filename(&format!("url-{digest}"), format),
             name,
             format,
             url: trimmed.to_string(),
@@ -281,7 +281,7 @@ pub fn resolve_tokenizer_spec(spec: &str) -> Result<ResolvedTokenizer> {
     if is_hf_repo_slug(trimmed) {
         let format = Some(TokenizerFormat::HuggingFaceJson);
         return Ok(ResolvedTokenizer::Remote {
-            cache_file: cache_filename(trimmed, format),
+            cache_file: cache_filename(&format!("hf-{}", fnv1a_hex(trimmed.as_bytes())), format),
             name: trimmed.to_string(),
             format,
             url: hf_tokenizer_url(trimmed),
@@ -476,7 +476,10 @@ mod tests {
                 assert_eq!(name, "jinaai/jina-embeddings-v3");
                 assert_eq!(format, Some(TokenizerFormat::HuggingFaceJson));
                 assert!(url.ends_with("/jinaai/jina-embeddings-v3/resolve/main/tokenizer.json"));
-                assert_eq!(cache_file, "jinaai_jina-embeddings-v3.json");
+                assert_eq!(
+                    cache_file,
+                    format!("hf-{}.json", fnv1a_hex(b"jinaai/jina-embeddings-v3"))
+                );
             }
             other => panic!("expected Remote, got {:?}", other),
         }
@@ -487,6 +490,7 @@ mod tests {
             ResolvedTokenizer::Remote { name, cache_file, .. } => (name, cache_file),
             other => panic!("expected Remote, got {:?}", other),
         };
+        assert_ne!(cached("a_b/c").1, cached("a/b_c").1);
         let (bge_name, bge_file) = cached(&hf_url("BAAI/bge-m3"));
         let (e5_name, e5_file) = cached(&hf_url("intfloat/e5-base-v2"));
         assert_eq!(bge_name, "BAAI/bge-m3");

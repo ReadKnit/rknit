@@ -66,7 +66,7 @@ pub enum ErrorCode {
 pub struct OutlineSection {
     pub title: String,
     pub source_url: String,
-    pub display_order: u16,
+    pub display_order: u32,
     pub sections: Vec<OutlineSection>,
 }
 
@@ -81,7 +81,7 @@ pub struct DocumentOutline {
 pub struct SearchHit {
     pub document_id: i64,
     pub document_title: String,
-    pub display_order: u16,
+    pub display_order: u32,
     pub title: String,
     pub excerpt: Vec<ExcerptPart>,
 }
@@ -116,7 +116,7 @@ pub enum TocSource {
 pub struct TocCandidate {
     pub source: TocSource,
     pub label: String,
-    pub url_count: u16,
+    pub url_count: u32,
     pub urls: Vec<UrlDesc>,
 }
 
@@ -198,7 +198,7 @@ pub struct ChunkRecord {
     pub chunk_id: String,
     pub chunk_index: u32,
     pub section_chunk_index: u32,
-    pub display_order: u16,
+    pub display_order: u32,
     pub book_title: String,
     pub book_author: String,
     pub section_title: String,
@@ -304,12 +304,20 @@ impl RuntimeTokenizer {
 
 #[derive(Debug, uniffi::Error)]
 pub enum ReadKnitError {
-    Failed { reason: String, code: ErrorCode },
+    Failed {
+        reason: String,
+        code: ErrorCode,
+    },
+    Http {
+        reason: String,
+        status: u16,
+        retry_after: Option<String>,
+    },
 }
 
 impl std::fmt::Display for ReadKnitError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let ReadKnitError::Failed { reason, .. } = self;
+        let (ReadKnitError::Failed { reason, .. } | ReadKnitError::Http { reason, .. }) = self;
         write!(f, "{}", reason)
     }
 }
@@ -325,8 +333,18 @@ impl From<Error> for ReadKnitError {
 
 impl From<ReadKnitError> for Error {
     fn from(error: ReadKnitError) -> Error {
-        let ReadKnitError::Failed { reason, code } = error;
-        Error::with_details(reason, code)
+        match error {
+            ReadKnitError::Failed { reason, code } => Error::with_details(reason, code),
+            ReadKnitError::Http {
+                reason,
+                status,
+                retry_after,
+            } => Error::of_http_status(
+                reason,
+                status,
+                retry_after.as_deref().and_then(rknit_core::web::retry_after),
+            ),
+        }
     }
 }
 
@@ -344,9 +362,16 @@ pub fn error_code_for_http_status(status: u16) -> ErrorCode {
     ErrorCode::of_http_status(status)
 }
 
+#[derive(uniffi::Record)]
+pub struct PageResponse {
+    pub text: String,
+    pub url: String,
+}
+
 #[uniffi::export(with_foreign)]
 pub trait PageLoader: Send + Sync {
     fn page(&self, url: String) -> std::result::Result<String, ReadKnitError>;
+    fn page_response(&self, url: String) -> std::result::Result<PageResponse, ReadKnitError>;
     fn file(&self, url: String) -> std::result::Result<Vec<u8>, ReadKnitError>;
 }
 
@@ -355,6 +380,15 @@ struct Loader(Arc<dyn PageLoader>);
 impl Downloader for Loader {
     fn download_url_content_as_string(&self, url: &str) -> Result<String> {
         Ok(self.0.page(url.to_string())?)
+    }
+
+    fn download_page(&self, url: &str) -> Result<(String, String)> {
+        let response = self.0.page_response(url.to_string())?;
+        Ok((response.text, response.url))
+    }
+
+    fn download_chapter(&self, url: &str) -> Result<(String, String)> {
+        self.download_page(url)
     }
 
     fn download_url_content(&self, url: &str) -> Result<Vec<u8>> {
@@ -369,28 +403,35 @@ fn downloader(loader: Option<Arc<dyn PageLoader>>) -> Arc<dyn Downloader> {
     }
 }
 
-struct PageThrough {
-    address: String,
-    page: Arc<dyn Downloader>,
-    rest: Arc<dyn Downloader>,
+// Only the saved contents page needs the supplied session during discovery.
+// Other pages and files use the same downloader as the subsequent fetch.
+struct PageThrough<'a> {
+    address: &'a str,
+    page: Loader,
+    rest: &'a dyn Downloader,
 }
 
-impl Downloader for PageThrough {
-    fn download_url_content_as_string(&self, url: &str) -> Result<String> {
-        let through = if url == self.address { &self.page } else { &self.rest };
-        through.download_url_content_as_string(url)
+impl PageThrough<'_> {
+    fn for_url(&self, url: &str) -> &dyn Downloader {
+        if url == self.address {
+            &self.page
+        } else {
+            self.rest
+        }
+    }
+}
+
+impl Downloader for PageThrough<'_> {
+    fn download_page(&self, url: &str) -> Result<(String, String)> {
+        self.for_url(url).download_page(url)
     }
 
-    fn is_html_url(&self, url: &str) -> Result<bool> {
-        self.rest.is_html_url(url)
+    fn download_url_content_as_string(&self, url: &str) -> Result<String> {
+        self.for_url(url).download_url_content_as_string(url)
     }
 
     fn download_url_content(&self, url: &str) -> Result<Vec<u8>> {
         self.rest.download_url_content(url)
-    }
-
-    fn will_download(&self, urls: &[String]) {
-        self.rest.will_download(urls)
     }
 }
 
@@ -404,8 +445,8 @@ pub struct Download {
 pub trait FetchObserver: Send + Sync {
     fn did_download(&self, download: Download);
     fn did_fail(&self, download: Download, reason: String) -> bool;
-    fn will_download_pages(&self, count: u16);
-    fn will_download_images(&self, count: u16);
+    fn will_download_pages(&self, count: u32);
+    fn will_download_images(&self, count: u32);
     fn is_cancelled(&self) -> bool;
 }
 
@@ -421,6 +462,10 @@ impl From<contract::Download<'_>> for Download {
 }
 
 impl ProgressTracker for Progress {
+    fn takes_snapshots(&self) -> bool {
+        false
+    }
+
     fn did_download(&self, download: contract::Download) {
         self.0.did_download(download.into());
     }
@@ -433,11 +478,11 @@ impl ProgressTracker for Progress {
         }
     }
 
-    fn will_download_pages(&self, count: u16) {
+    fn will_download_pages(&self, count: u32) {
         self.0.will_download_pages(count);
     }
 
-    fn will_download_images(&self, count: u16) {
+    fn will_download_images(&self, count: u32) {
         self.0.will_download_images(count);
     }
 
@@ -520,6 +565,7 @@ impl Library {
         observer: Arc<dyn FetchObserver>,
     ) -> Answer<i64> {
         let source = WebSource {
+            excluded: Origin::of(&request.source).unwrap_or_default().excluded,
             follow_internal_links: request.follow_internal_links,
             jobs: request.jobs.max(1) as usize,
             ..WebSource::new(request.urls, downloader(loader))
@@ -545,9 +591,9 @@ impl Library {
         let origin = Origin::of(&kept)?;
         let downloader = Retrying::for_discovery(downloader(loader));
         let pages = origin.pages(&PageThrough {
-            address: origin.address.clone(),
-            page: Arc::new(Loader(page)),
-            rest: downloader.clone(),
+            address: &origin.address,
+            page: Loader(page),
+            rest: downloader.as_ref(),
         })?;
         let source = WebSource {
             jobs: jobs.max(1) as usize,

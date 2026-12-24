@@ -1,12 +1,13 @@
+use super::{note_stems, safe_note_title};
 use crate::markdown::{escape_text, link_destination, Markdown};
-use crate::pkb::obsidian::safe_note_title;
+use crate::sections::section_label;
 use rknit_api::contract::{
     missing_page, published, safe_export_stem, sections_in_order, source_host, visit_inlines_mut, Links, Output,
-    Rendering, Result, Target, ZipArchive,
+    Rendering, Result, Target, ZipArchive, SECTION_NUMBERS,
 };
 use rknit_api::ir::{Block, Document, ImageSource, Inline, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NotionZip;
@@ -39,63 +40,28 @@ fn relative_path(from_file: &str, to_path: &str) -> String {
     rel.join("/")
 }
 
-fn assign_notion_paths(
-    sections: &[Section],
-    parent_dir: &str,
-    digits: usize,
-    order: &mut u16,
-    out: &mut HashMap<u16, String>,
-) {
+fn assign_notion_paths(sections: &[Section], parent: &str, stems: &[String], paths: &mut Vec<String>) {
     for section in sections {
-        let cur = *order;
-        *order += 1;
-        let stem = format!(
-            "{:0digits$} {}",
-            cur,
-            safe_note_title(&section.title, "Chapter"),
-            digits = digits
-        );
-        let md_path = format!("{}/{}.md", parent_dir, stem);
-        let child_dir = format!("{}/{}", parent_dir, stem);
-        out.insert(cur, md_path);
-        if !section.sections.is_empty() {
-            assign_notion_paths(&section.sections, &child_dir, digits, order, out);
-        }
+        let child = format!("{parent}/{}", stems[paths.len()]);
+        paths.push(format!("{child}.md"));
+        assign_notion_paths(&section.sections, &child, stems, paths);
     }
 }
 
 fn render_notion_markdown(blocks: &[Block], current_file: &str, assets_prefix: &str, links: &Links) -> String {
     let mut cloned = blocks.to_vec();
-    let mut math_tokens: Vec<(String, String)> = Vec::new();
-    visit_inlines_mut(&mut cloned, &mut |inline| match inline {
-        Inline::Image {
+    visit_inlines_mut(&mut cloned, &mut |inline| {
+        if let Inline::Image {
             source: ImageSource::Asset { path },
             ..
-        } => {
-            let full_asset = format!("{}/{}", assets_prefix, path);
-            *path = relative_path(current_file, &full_asset);
+        } = inline
+        {
+            *path = relative_path(current_file, &format!("{assets_prefix}/{path}"));
         }
-        Inline::Math { tex, text, display, .. } => {
-            let clean_tex = tex.split_whitespace().collect::<Vec<_>>().join(" ");
-            if !clean_tex.is_empty() {
-                let sentinel = format!("NOTIONMATH{}END", math_tokens.len());
-                let expr = if *display {
-                    format!("$$\n{}\n$$", clean_tex)
-                } else {
-                    format!("$${}$$", clean_tex)
-                };
-                math_tokens.push((sentinel.clone(), expr));
-                *inline = Inline::Text { text: sentinel };
-            } else {
-                let plain = text.clone();
-                *inline = Inline::Text { text: plain };
-            }
-        }
-        _ => {}
     });
 
     let no_anchors = HashSet::new();
-    let mut md = Markdown {
+    Markdown {
         href: &|href| match links.target(href) {
             None => href.to_string(),
             Some(Target { file, id: Some(id), .. }) if file == current_file => format!("#{}", id),
@@ -103,12 +69,13 @@ fn render_notion_markdown(blocks: &[Block], current_file: &str, assets_prefix: &
         },
         linked_anchors: &no_anchors,
     }
-    .blocks(&cloned);
-
-    for (sentinel, expr) in math_tokens {
-        md = md.replace(&sentinel, &expr);
-    }
-    md
+    .blocks_with_math(&cloned, |tex, display| {
+        if display {
+            format!("$$\n{tex}\n$$")
+        } else {
+            format!("{0}{tex}{0}", "$$")
+        }
+    })
 }
 
 impl RendererPlugin for NotionZip {
@@ -133,25 +100,10 @@ impl RendererPlugin for NotionZip {
         let book_folder = safe_note_title(&document.details.title, "ReadKnit Book");
         let root_md_path = format!("{}.md", book_folder);
         let sections = sections_in_order(document);
-        let digits = sections.len().to_string().len().max(2);
-
-        let mut paths_by_order: HashMap<u16, String> = HashMap::new();
-        let mut order_counter = 1u16;
-        assign_notion_paths(
-            &document.sections,
-            &book_folder,
-            digits,
-            &mut order_counter,
-            &mut paths_by_order,
-        );
-
-        let file_of = |order: u16, _: &Section| {
-            paths_by_order
-                .get(&order)
-                .cloned()
-                .unwrap_or_else(|| format!("{}/{:02} Chapter.md", book_folder, order))
-        };
-        let links = Links::new(document, file_of);
+        let stems: Vec<_> = note_stems(&sections).collect();
+        let mut paths = Vec::with_capacity(sections.len());
+        assign_notion_paths(&document.sections, &book_folder, &stems, &mut paths);
+        let links = crate::sections::file_links(&sections, &paths);
 
         let book_title = if document.details.title.trim().is_empty() {
             book_folder.as_str()
@@ -173,43 +125,29 @@ impl RendererPlugin for NotionZip {
             root_md.push_str(&format!("\n{}\n", escape_text(document.details.description.trim())));
         }
         root_md.push_str("\n## Contents\n\n");
-        fn write_root_toc(
-            sections: &[Section],
-            depth: usize,
-            order: &mut u16,
-            paths: &HashMap<u16, String>,
-            out: &mut String,
-        ) {
+        fn write_root_toc(sections: &[Section], depth: usize, order: &mut u32, paths: &[String], out: &mut String) {
             for section in sections {
-                let cur = *order;
                 *order += 1;
-                let path = paths.get(&cur).map(String::as_str).unwrap_or_default();
-                let label = if section.title.trim().is_empty() {
-                    format!("Section {}", cur)
-                } else {
-                    section.title.trim().to_string()
-                };
+                let cur = *order;
+                let path = &paths[cur as usize - 1];
+                let label = section_label(section, cur);
                 out.push_str(&format!(
                     "{}- [{}]({})\n",
                     "  ".repeat(depth),
-                    escape_text(&label),
+                    escape_text(label.trim()),
                     link_destination(path)
                 ));
                 write_root_toc(&section.sections, depth + 1, order, paths, out);
             }
         }
-        let mut toc_order = 1u16;
-        write_root_toc(&document.sections, 0, &mut toc_order, &paths_by_order, &mut root_md);
+        let mut toc_order = 0u32;
+        write_root_toc(&document.sections, 0, &mut toc_order, &paths, &mut root_md);
         archive.write(&root_md_path, root_md.as_bytes())?;
 
         let mut csv = String::from("Order,Title,Author,Published,Source,Page\n");
-        for (section, order) in sections.iter().zip(1u16..) {
-            let file_path = file_of(order, section);
-            let title = if section.title.trim().is_empty() {
-                format!("Section {}", order)
-            } else {
-                section.title.trim().to_string()
-            };
+        for ((section, file_path), order) in sections.iter().zip(&paths).zip(SECTION_NUMBERS) {
+            let title = section_label(section, order);
+            let title = title.trim();
             let author = if !section.attribution.author.trim().is_empty() {
                 section.attribution.author.trim()
             } else {
@@ -218,14 +156,14 @@ impl RendererPlugin for NotionZip {
             csv.push_str(&format!(
                 "{},{},{},{},{},{}\n",
                 order,
-                csv_escape(&title),
+                csv_escape(title),
                 csv_escape(author),
                 csv_escape(section.attribution.published.trim()),
                 csv_escape(section.attribution.source.trim()),
-                csv_escape(&file_path),
+                csv_escape(file_path),
             ));
 
-            let mut page = format!("# {}\n", escape_text(&title));
+            let mut page = format!("# {}\n", escape_text(title));
             let mut credits = Vec::new();
             if !author.is_empty() {
                 credits.push(format!("By {}", escape_text(author)));
@@ -250,11 +188,11 @@ impl RendererPlugin for NotionZip {
                 ));
             }
 
-            let body = render_notion_markdown(&section.blocks, &file_path, &book_folder, &links);
+            let body = render_notion_markdown(&section.blocks, file_path, &book_folder, &links);
             if !body.is_empty() {
                 page.push_str(&format!("\n{}\n", body));
             }
-            archive.write(&file_path, page.as_bytes())?;
+            archive.write(file_path, page.as_bytes())?;
         }
         archive.write(&format!("{}/Chapters.csv", book_folder), csv.as_bytes())?;
 
@@ -277,6 +215,29 @@ mod tests {
     use rknit_api::contract::Memory;
     use rknit_api::ir::{Asset, Attribution, Details, MimeType};
     use std::io::Read;
+
+    #[test]
+    fn math_preserves_literal_markers_in_prose_code_and_other_formulas() {
+        let formula = |tex: &str| Inline::Math {
+            tex: tex.into(),
+            text: String::new(),
+            mathml: String::new(),
+            display: false,
+        };
+        let blocks = [Block::paragraph(vec![
+            Inline::text("NOTIONMATH0END "),
+            Inline::Code {
+                text: "NOTIONMATH1END".into(),
+            },
+            formula("NOTIONMATH1END"),
+            formula("x"),
+        ])];
+        let links = Links::new(&Document::default(), |_, _| String::new());
+        assert_eq!(
+            render_notion_markdown(&blocks, "", "", &links),
+            "NOTIONMATH0END `NOTIONMATH1END`$$NOTIONMATH1END$$$$x$$"
+        );
+    }
 
     #[test]
     fn notion_zip_nests_subpage_folders_writes_csv_index_and_formats_relative_assets_and_math() {

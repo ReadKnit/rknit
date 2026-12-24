@@ -30,13 +30,16 @@ cargo install rknit
 | `share --extension ID` | Installs the native messaging host for Chrome, `--browser` (`chromium`, `edge`, `brave`), or `--into DIR` so Chrome can answer read-only MCP requests (macOS and Linux) |
 | `browser-host` | Native messaging host launched by the browser after `rknit share` |
 
-Run `rknit help <command>` for full options.
+Run `rknit help <command>` for full options. Replace the example URL below with your site's contents page and use the book ID returned by `fetch`.
 
 ```bash
-rknit toc https://doc.rust-lang.org/book/
-rknit fetch --toc 1 https://doc.rust-lang.org/book/
-rknit export 1 --epub rust-book.epub
+site=http://atlas.example/night-sky/
+rknit toc "$site"
+rknit fetch --toc 1 "$site"
+rknit export 1 --epub sky.epub
 ```
+
+Section numbers start at 1 and run through the entire book, including nested chapters and appendices. For example, if the first chapter has two subsections, the next chapter is section 4. Headings within a page do not get their own section numbers.
 
 When menus share a label, `refetch` uses the chapter URLs saved by `fetch --toc` to identify the selected menu. If the match is ambiguous or none of the saved URLs remain, the book stays unchanged. Older books may lack those URLs. Use `toc --pages` to check the menus and `fetch --toc N` to save a new book.
 

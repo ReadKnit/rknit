@@ -1,5 +1,5 @@
 use super::document::{visit_content, visit_runs_mut};
-use crate::contract::{anchor_id, sections_in_order};
+use crate::contract::{anchor_id, sections_in_order, SECTION_NUMBERS};
 use crate::ir::{Block, Document, Inline, Section};
 use std::collections::{HashMap, HashSet};
 use url::Url;
@@ -19,7 +19,7 @@ pub struct Links {
 }
 
 struct Page {
-    order: u16,
+    order: u32,
     file: String,
     anchors: HashSet<String>,
 }
@@ -63,22 +63,28 @@ pub fn unwrap_missing_local_links(blocks: &mut [Block], source: &str) {
     let page = page_key(source);
     let anchors = anchors_in(blocks);
     let missing = |href: &str| href.contains('#') && page_key(href) == page && !anchors.contains(&fragment_id(href));
-    visit_runs_mut(blocks, &mut |run| unwrap_links(run, &missing));
+    visit_runs_mut(blocks, &mut |_| {}, &mut |run| unwrap_links(run, &missing));
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
-    pub order: u16,
+    pub order: u32,
     pub file: String,
     pub id: Option<String>,
 }
 
 impl Links {
-    pub fn new(document: &Document, file_of: impl Fn(u16, &Section) -> String) -> Links {
+    pub fn new(document: &Document, file_of: impl Fn(u32, &Section) -> String) -> Links {
+        Self::from_sections(&sections_in_order(document), file_of)
+    }
+
+    /// Build a link index from sections already in reading order.
+    pub fn from_sections(sections: &[&Section], file_of: impl Fn(u32, &Section) -> String) -> Links {
         Links {
-            files: sections_in_order(document)
-                .into_iter()
-                .zip(1..)
+            files: sections
+                .iter()
+                .copied()
+                .zip(SECTION_NUMBERS)
                 .filter(|(section, _)| !section.attribution.source.is_empty())
                 .map(|(section, order)| {
                     let page = Page {

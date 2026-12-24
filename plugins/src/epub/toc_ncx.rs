@@ -2,12 +2,12 @@ use super::{chapter_rel_path, section_label};
 use crate::html::escaped;
 use rknit_api::ir::{Document, Section};
 
-fn nav_points(sections: &[Section], depth: u8, order: &mut u16) -> (String, u8) {
+fn nav_points(sections: &[Section], depth: u8, order: &mut u32) -> (String, u8) {
     let mut out = String::new();
     let mut deepest = depth;
     for section in sections {
-        let own = *order;
         *order += 1;
+        let own = *order;
         out.push_str(&format!(
             r#"<navPoint id="navPoint{}" playOrder="{}">
         <navLabel>
@@ -33,7 +33,7 @@ fn nav_points(sections: &[Section], depth: u8, order: &mut u16) -> (String, u8) 
 }
 
 pub(crate) fn toc_ncx(document: &Document) -> String {
-    let (nav_map_items, depth) = nav_points(&document.sections, 1, &mut 1);
+    let (nav_map_items, depth) = nav_points(&document.sections, 1, &mut 0);
     format!(
         r###"<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
 <!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd">
