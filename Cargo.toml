@@ -12,7 +12,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.0.5"
+version = "0.0.6"
 authors = ["Ahmed Ali"]
 edition = "2021"
 license = "MIT"
@@ -21,10 +21,10 @@ keywords = ["epub", "ebook", "readability", "web-scraping", "markdown"]
 categories = ["text-processing", "web-programming"]
 
 [workspace.dependencies]
-rknit-api = { path = "core/api", version = "0.0.5" }
-rknit-core = { path = "core/core", version = "0.0.5" }
-rknit-sources = { path = "sources", version = "0.0.5" }
-rknit-plugins = { path = "plugins", version = "0.0.5" }
+rknit-api = { path = "core/api", version = "0.0.6" }
+rknit-core = { path = "core/core", version = "0.0.6" }
+rknit-sources = { path = "sources", version = "0.0.6" }
+rknit-plugins = { path = "plugins", version = "0.0.6" }
 zip = { version = "7.2.0", default-features = false, features = ["deflate"] }
 walkdir = "2.3.1"
 reqwest = { version = "0.13.1", features = ["blocking"] }
@@ -38,7 +38,7 @@ serde_bytes = "0.11"
 regex = "1.3.3"
 kuchikikiki = "0.13.0"
 html5ever = "0.40.1"
-readable-rs = "0.2.1"
+readable-rs = "0.2.4"
 roxmltree = "0.21.2"
 percent-encoding = "2.3.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
