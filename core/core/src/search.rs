@@ -1,6 +1,6 @@
 use crate::Stored;
 use rknit_api::contract::{plain_text, Result};
-use rknit_api::ir::{Block, Section};
+use rknit_api::ir::Section;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
@@ -34,19 +34,15 @@ const OPEN: char = '\u{E000}';
 const CLOSE: char = '\u{E001}';
 
 pub(crate) fn index(connection: &Connection, section_id: i64, section: &Section) -> Result<()> {
-    index_text(connection, section_id, &section.title, &section.blocks)
-}
-
-fn index_text(connection: &Connection, section_id: i64, title: &str, blocks: &[Block]) -> Result<()> {
     let unmarked = |text: &str| text.replace([OPEN, CLOSE], "");
     connection
-        .execute("DELETE FROM section_text WHERE rowid = ?1", [section_id])
-        .stored()?;
-    connection
-        .execute(
-            "INSERT INTO section_text (rowid, title, text) VALUES (?1, ?2, ?3)",
-            params![section_id, unmarked(title), unmarked(&plain_text(blocks))],
-        )
+        .prepare_cached("INSERT OR REPLACE INTO section_text (rowid, title, text) VALUES (?1, ?2, ?3)")
+        .stored()?
+        .execute(params![
+            section_id,
+            unmarked(&section.title),
+            unmarked(&plain_text(&section.blocks))
+        ])
         .stored()?;
     Ok(())
 }

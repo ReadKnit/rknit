@@ -33,7 +33,7 @@ All profiles write to `bindings/wasm/generated/` in this checkout.
 | `browser` | Optimized module, bindings and third-party notices |
 | `release` (default) | Same optimized files plus an npm archive in `dist/` |
 
-Host-only Cargo checks skip the binding code. Check the WebAssembly target explicitly, then run the binding tests in Node after building. The release script runs the Node tests before publishing.
+Host-only Cargo checks skip the binding code. Check the WebAssembly target explicitly, then run the binding tests in Node after building. Put TypeScript 5.2 or newer (`tsc`) on your path to compile the worker test against the generated declarations. The release script runs the Node tests before publishing.
 
 ```bash
 cargo check --locked -p rknit-wasm --target wasm32-unknown-unknown

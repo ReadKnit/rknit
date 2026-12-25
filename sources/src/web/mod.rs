@@ -14,19 +14,16 @@ pub mod sitemap;
 pub mod toc_discovery;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use network::check_http_response;
+pub use network::{check_http_response, retry_after};
 pub use origin::Origin;
 pub use retry::{Retries, Retrying};
 use rknit_api::contract::{
-    missing_page, page_key, sections_in_order, source_host, visit_inlines, Download, Error, ProgressTracker, Result,
-    Source,
+    page_key, sections_in_order, source_host, visit_inlines, Download, Error, ProgressTracker, Result, Source,
 };
 use rknit_api::ir::{Asset, Attribution, Block, BlockKind, Details, Document, Inline, Missing, MissingKind, Section};
 use robots::Robots;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -105,7 +102,7 @@ impl Downloader for DefaultDownloader {
     }
 
     fn download_page(&self, url: &str) -> Result<(String, String)> {
-        network::download_page(url)
+        network::download_page(url, false)
     }
 
     fn download_html(&self, url: &str) -> Result<String> {
@@ -113,7 +110,7 @@ impl Downloader for DefaultDownloader {
     }
 
     fn download_chapter(&self, url: &str) -> Result<(String, String)> {
-        network::download_chapter(url)
+        network::download_page(url, true)
     }
 
     fn is_html_url(&self, url: &str) -> Result<bool> {
@@ -173,9 +170,10 @@ impl WebSource {
             downloader: Arc::new(Retrying::new(self.downloader.clone(), self.retries)),
             jobs: self.jobs,
             progress,
-            visited: self.excluded.iter().map(|url| (page_key(url), vec![])).collect(),
+            visited: self.excluded.iter().map(|url| page_key(url)).collect(),
+            links: None,
             reserved: Default::default(),
-            first_name: None,
+            details: None,
             downloaded: HashMap::new(),
             assets: vec![],
             missing: vec![],
@@ -183,10 +181,7 @@ impl WebSource {
     }
 }
 
-fn proposed_details(first: Option<&Section>, name: &str) -> Details {
-    let Some(first) = first else {
-        return Details::default();
-    };
+fn proposed_details(first: &Section, name: &str) -> Details {
     let attribution = &first.attribution;
     let publisher = source_host(first).unwrap_or_default();
     let title = match name.split_once(" - ") {
@@ -222,9 +217,10 @@ impl Source for WebSource {
             // Each retry session inherits the holds in effect when it starts.
             fetch.downloader = Arc::new(Retrying::new(policy, self.retries));
         }
+        fetch.links = self.follow_internal_links.then(Vec::new);
         let mut sections = fetch.sections(&self.urls, FailedPages::Kept, snapshots)?;
-        if self.follow_internal_links {
-            fetch.referenced_pages_into(&mut sections)?;
+        if let Some(links) = fetch.links.take() {
+            fetch.referenced_pages_into(&mut sections, links)?;
         }
         if !snapshots {
             let policy = Retrying::for_discovery(fetch.downloader.clone());
@@ -236,34 +232,24 @@ impl Source for WebSource {
     }
 
     fn read_missing(&self, document: &mut Document, progress: &Arc<dyn ProgressTracker>) -> Result<()> {
-        let missing = std::mem::take(&mut document.missing);
         let mut fetch = self.fetch(progress);
         fetch.assets = std::mem::take(&mut document.assets);
-
-        let pages: Vec<UrlDesc> = missing
-            .iter()
-            .filter(|item| item.kind == MissingKind::Page)
-            .map(|item| UrlDesc {
-                url: item.address.clone(),
-                ..Default::default()
-            })
-            .collect();
-        let mut images: HashSet<_> = missing
-            .into_iter()
-            .filter(|item| item.kind == MissingKind::Image)
-            .map(|item| item.address)
-            .collect();
-        if !pages.is_empty() {
-            let mut read = fetch.download_pages(&pages, FailedPages::Kept, &|_| {})?;
-            let mut filled = HashSet::new();
-            fill_pages(&mut document.sections, &mut read, &mut fetch.missing, &mut filled);
-            for section in sections_in_order(document) {
-                if filled.contains(&section.attribution.source) {
-                    images::remote_images(&section.blocks, |url, _| {
-                        images.insert(url.to_string());
-                    });
+        let mut pages = vec![];
+        let mut images = HashSet::new();
+        for item in std::mem::take(&mut document.missing) {
+            match item.kind {
+                MissingKind::Page => pages.push(UrlDesc {
+                    url: item.address,
+                    ..Default::default()
+                }),
+                MissingKind::Image => {
+                    images.insert(item.address);
                 }
             }
+        }
+        if !pages.is_empty() {
+            let mut read = fetch.download_pages(&pages, FailedPages::Kept, false)?;
+            fill_pages(&mut document.sections, &mut read, &mut fetch.missing, &mut images);
         }
         if !images.is_empty() {
             fetch.images_of(&mut document.sections, Some(&images))?;
@@ -278,21 +264,23 @@ fn fill_pages(
     sections: &mut [Section],
     read: &mut ReadPages,
     missing: &mut Vec<Missing>,
-    filled: &mut HashSet<String>,
+    images: &mut HashSet<String>,
 ) {
     for section in sections {
-        let address = section.attribution.source.clone();
-        if let Some(ReadPage { section: page, .. }) = read.pages.remove(&address) {
-            section.blocks = page.blocks;
-            section.attribution = page.attribution;
-            if section.title == address || section.title.is_empty() {
+        let address = &section.attribution.source;
+        if let Some(ReadPage { section: page, .. }) = read.pages.remove(address) {
+            images::remote_images(&page.blocks, |url, _| {
+                images.insert(url.to_string());
+            });
+            if section.title == *address || section.title.is_empty() {
                 section.title = page.title;
             }
-            filled.insert(section.attribution.source.clone());
-        } else if let Some(item) = read.missing.remove(&address) {
+            section.blocks = page.blocks;
+            section.attribution = page.attribution;
+        } else if let Some(item) = read.missing.remove(address) {
             missing.push(item);
         }
-        fill_pages(&mut section.sections, read, missing, filled);
+        fill_pages(&mut section.sections, read, missing, images);
     }
 }
 
@@ -312,6 +300,7 @@ struct ReadPage {
     name: String,
 }
 
+#[derive(Clone, Default)]
 struct ReadPages {
     pages: HashMap<String, ReadPage>,
     missing: HashMap<String, Missing>,
@@ -326,16 +315,17 @@ enum FailedPages {
 enum PageDownload {
     Read(String, Box<ReadPage>),
     Missing(Missing),
-    Stop(Error),
 }
 
+#[derive(Clone)]
 struct Fetch<'a> {
     downloader: Arc<dyn Downloader>,
     jobs: usize,
     progress: &'a Arc<dyn ProgressTracker>,
-    visited: HashMap<String, Vec<UrlDesc>>,
+    visited: HashSet<String>,
+    links: Option<Vec<UrlDesc>>,
     reserved: Vec<rknit_api::ir::Reservation>,
-    first_name: Option<String>,
+    details: Option<Details>,
     downloaded: HashMap<String, String>,
     assets: Vec<Asset>,
     missing: Vec<Missing>,
@@ -345,71 +335,37 @@ impl<'a> Fetch<'a> {
     fn images_of(&mut self, sections: &mut [Section], only: Option<&HashSet<String>>) -> Result<()> {
         let mut shown = vec![];
         blocks_of(sections, &mut shown);
-        images::download_images(
-            &mut shown,
-            only,
-            &mut self.downloaded,
-            &mut self.assets,
-            &mut self.missing,
-            self.jobs,
-            &self.downloader,
-            self.progress,
-        )
+        images::download_images(self, &mut shown, only)
     }
 
     fn sections(&mut self, urls: &[UrlDesc], failed: FailedPages, so_far: bool) -> Result<Vec<Section>> {
-        let mut read = if so_far {
-            self.download_pages(urls, failed, &|read| self.offer_so_far(urls, read))?
-        } else {
-            self.download_pages(urls, failed, &|_| {})?
-        };
+        let mut read = self.download_pages(urls, failed, so_far)?;
         let mut sections = self.placed(urls, &mut read);
         self.images_of(&mut sections, None)?;
         Ok(sections)
     }
 
-    fn offer_so_far(&self, urls: &[UrlDesc], read: &ReadPages) {
-        fn in_order<'u>(urls: &'u [UrlDesc], into: &mut Vec<&'u UrlDesc>) {
-            for url_desc in urls {
-                into.push(url_desc);
-                in_order(&url_desc.sub_urls, into);
-            }
-        }
-        let mut pages = vec![];
-        in_order(urls, &mut pages);
-        if let Some(first) = pages.iter().find(|url_desc| !read.missing.contains_key(&url_desc.url)) {
-            if !read.pages.contains_key(&first.url) {
+    fn offer_so_far(&self, urls: &[UrlDesc], scheduled: &[String], read: &ReadPages) {
+        if let Some(first) = scheduled.iter().find(|url| !read.missing.contains_key(*url)) {
+            if !read.pages.contains_key(first) {
                 return;
             }
         }
         self.progress.read_so_far(&|| {
-            let mut so_far = ReadPages {
-                pages: read.pages.clone(),
-                missing: read.missing.clone(),
-            };
-            for url_desc in &pages {
-                if !so_far.pages.contains_key(&url_desc.url) && !so_far.missing.contains_key(&url_desc.url) {
+            let mut so_far = read.clone();
+            for url in scheduled {
+                if !so_far.pages.contains_key(url) && !so_far.missing.contains_key(url) {
                     so_far.missing.insert(
-                        url_desc.url.clone(),
+                        url.clone(),
                         Missing {
-                            address: url_desc.url.clone(),
+                            address: url.clone(),
                             kind: MissingKind::Page,
                             reason: NOT_READ_YET.to_string(),
                         },
                     );
                 }
             }
-            let mut fetch = Fetch {
-                downloader: self.downloader.clone(),
-                jobs: self.jobs,
-                progress: self.progress,
-                visited: self.visited.clone(),
-                reserved: self.reserved.clone(),
-                first_name: self.first_name.clone(),
-                downloaded: HashMap::new(),
-                assets: vec![],
-                missing: self.missing.clone(),
-            };
+            let mut fetch = self.clone();
             let sections = fetch.placed(urls, &mut so_far);
             let mut document = fetch.into_document(sections);
             let mut seen = HashSet::new();
@@ -431,34 +387,32 @@ impl<'a> Fetch<'a> {
     }
 
     fn into_document(self, sections: Vec<Section>) -> Document {
-        let mut document = Document {
+        Document {
+            details: self.details.unwrap_or_default(),
             sections,
             assets: self.assets,
             missing: self.missing,
             reserved: self.reserved,
             ..Default::default()
-        };
-        let first = sections_in_order(&document)
-            .into_iter()
-            .find(|section| missing_page(&document, section).is_none());
-        document.details = proposed_details(first, self.first_name.as_deref().unwrap_or_default());
-        document
+        }
     }
 
     fn placed(&mut self, urls: &[UrlDesc], read: &mut ReadPages) -> Vec<Section> {
         let mut sections = vec![];
         for url_desc in urls {
             let key = page_key(url_desc.url.as_str());
-            let section = if self.visited.contains_key(&key) {
+            let section = if self.visited.contains(&key) {
                 None
             } else if let Some(page) = read.pages.remove(&url_desc.url) {
-                if self.first_name.is_none() {
-                    self.first_name = Some(page.name);
+                self.details
+                    .get_or_insert_with(|| proposed_details(&page.section, &page.name));
+                self.visited.insert(key);
+                if let Some(links) = &mut self.links {
+                    links.extend(page.links);
                 }
-                self.visited.insert(key, page.links);
                 Some(page.section)
             } else if let Some(missing) = read.missing.remove(&url_desc.url) {
-                self.visited.insert(key, vec![]);
+                self.visited.insert(key);
                 self.missing.push(missing);
                 Some(Section {
                     title: if url_desc.title.is_empty() {
@@ -487,16 +441,16 @@ impl<'a> Fetch<'a> {
         sections
     }
 
-    fn download_pages(&self, urls: &[UrlDesc], failed: FailedPages, told: &dyn Fn(&ReadPages)) -> Result<ReadPages> {
+    fn download_pages(&self, urls: &[UrlDesc], failed: FailedPages, so_far: bool) -> Result<ReadPages> {
         fn not_fetched(
             urls: &[UrlDesc],
-            visited: &HashMap<String, Vec<UrlDesc>>,
+            visited: &HashSet<String>,
             scheduled: &mut HashSet<String>,
             into: &mut Vec<UrlDesc>,
         ) {
             for url_desc in urls {
                 let key = page_key(url_desc.url.as_str());
-                if !visited.contains_key(&key) && scheduled.insert(key) {
+                if !visited.contains(&key) && scheduled.insert(key) {
                     into.push(UrlDesc {
                         url: url_desc.url.clone(),
                         title: url_desc.title.clone(),
@@ -508,107 +462,67 @@ impl<'a> Fetch<'a> {
         }
         let mut to_download = vec![];
         not_fetched(urls, &self.visited, &mut HashSet::new(), &mut to_download);
-        if !to_download.is_empty() {
+        let scheduled: Vec<_> = to_download.iter().map(|page| page.url.clone()).collect();
+        if !scheduled.is_empty() {
             self.progress.will_download_pages(
-                u32::try_from(to_download.len()).map_err(|_| Error::new("Too many pages to download"))?,
+                u32::try_from(scheduled.len()).map_err(|_| Error::new("Too many pages to download"))?,
             );
-            self.downloader.will_download(
-                &to_download
-                    .iter()
-                    .map(|url_desc| url_desc.url.clone())
-                    .collect::<Vec<_>>(),
-            );
+            self.downloader.will_download(&scheduled);
         }
 
-        let mut read = ReadPages {
-            pages: HashMap::new(),
-            missing: HashMap::new(),
-        };
-        let take = |download: PageDownload, read: &mut ReadPages| {
-            match download {
-                PageDownload::Read(url, page) => {
-                    read.pages.insert(url, *page);
-                }
-                PageDownload::Missing(missing) => {
-                    read.missing.insert(missing.address.clone(), missing);
-                }
-                PageDownload::Stop(error) => return Err(error),
-            }
-            told(read);
-            Ok(())
-        };
-        let (sender, receiver) = channel();
-        let pool = jobs::Jobs::new(self.jobs);
-        let stop = Arc::new(AtomicBool::new(false));
-        for url_desc in to_download {
-            let sender = sender.clone();
-            let stop = stop.clone();
-            let downloader = self.downloader.clone();
-            let progress = self.progress.clone();
-            pool.run(move || {
-                if stop.load(Ordering::Relaxed) {
-                    return;
-                }
-                if progress.is_cancelled() {
-                    stop.store(true, Ordering::Relaxed);
-                    let _ = sender.send(PageDownload::Stop(Error::cancelled()));
-                    return;
-                }
+        let collect_links = self.links.is_some();
+        let mut read = ReadPages::default();
+        jobs::run(
+            to_download,
+            self.jobs,
+            &self.downloader,
+            self.progress,
+            move |page, downloader, progress, send| {
                 let download = Download {
-                    url: url_desc.url.as_str(),
+                    url: &page.url,
                     media_type: Download::PAGE,
                 };
-                match read_page(&url_desc, downloader.as_ref()) {
-                    Ok(page) => {
+                match read_page(&page, downloader, collect_links) {
+                    Ok(content) => {
                         progress.did_download(download);
-                        let _ = sender.send(PageDownload::Read(url_desc.url, Box::new(page)));
+                        send(PageDownload::Read(page.url, Box::new(content)));
                     }
                     Err(error) => {
                         if error.is_transient() || failed == FailedPages::Kept {
-                            let _ = sender.send(PageDownload::Missing(Missing {
-                                address: url_desc.url.clone(),
+                            send(PageDownload::Missing(Missing {
+                                address: page.url.clone(),
                                 kind: MissingKind::Page,
                                 reason: error.cause.clone(),
                             }));
                         }
-                        if progress.did_fail(download, error.clone()).is_err() {
-                            stop.store(true, Ordering::Relaxed);
-                            let _ = sender.send(PageDownload::Stop(error));
-                        }
+                        progress.did_fail(download, error.clone()).map_err(|_| error)?;
                     }
                 }
-            });
-            while let Ok(download) = receiver.try_recv() {
-                take(download, &mut read)?;
-            }
-        }
-        drop(sender);
-        for download in receiver {
-            take(download, &mut read)?;
-        }
+                Ok(())
+            },
+            |download| {
+                match download {
+                    PageDownload::Read(url, page) => {
+                        read.pages.insert(url, *page);
+                    }
+                    PageDownload::Missing(missing) => {
+                        read.missing.insert(missing.address.clone(), missing);
+                    }
+                }
+                if so_far {
+                    self.offer_so_far(urls, &scheduled, &read);
+                }
+            },
+        )?;
         Ok(read)
     }
 
-    fn referenced_pages_into(&mut self, sections: &mut Vec<Section>) -> Result<()> {
-        fn sources_of(sections: &[Section], into: &mut Vec<String>) {
-            for section in sections {
-                into.push(page_key(&section.attribution.source));
-                sources_of(&section.sections, into);
-            }
-        }
-        let mut sources = vec![];
-        sources_of(sections, &mut sources);
+    fn referenced_pages_into(&mut self, sections: &mut Vec<Section>, links: Vec<UrlDesc>) -> Result<()> {
         let mut asked = HashSet::new();
-        let links: Vec<UrlDesc> = sources
-            .iter()
-            .filter_map(|source| self.visited.get(source.as_str()))
-            .flatten()
-            .filter(|link| !self.visited.contains_key(link.url.as_str()) && asked.insert(link.url.clone()))
-            .cloned()
-            .collect();
         let mut robots: HashMap<String, Robots> = HashMap::new();
-        let links: Vec<UrlDesc> = links
+        let links: Vec<_> = links
             .into_iter()
+            .filter(|link| !self.visited.contains(link.url.as_str()) && asked.insert(link.url.clone()))
             .filter(|link| {
                 let site = url::Url::parse(&link.url)
                     .map(|url| url.origin().ascii_serialization())
@@ -627,7 +541,7 @@ impl<'a> Fetch<'a> {
     }
 }
 
-fn read_page(url_desc: &UrlDesc, downloader: &dyn Downloader) -> Result<ReadPage> {
+fn read_page(url_desc: &UrlDesc, downloader: &dyn Downloader, collect_links: bool) -> Result<ReadPage> {
     let (html, address) = downloader.download_chapter(&url_desc.url)?;
     let resolved = UrlDesc {
         url: address,
@@ -643,7 +557,11 @@ fn read_page(url_desc: &UrlDesc, downloader: &dyn Downloader) -> Result<ReadPage
     if blocks.is_empty() {
         return Err(Error::new("No readable content was found on the page"));
     }
-    let links = referenced_urls(&blocks, &resolved.url);
+    let links = if collect_links {
+        referenced_urls(&blocks, &resolved.url)
+    } else {
+        vec![]
+    };
     // Keep local links keyed to the saved section, including after a missing-page retry.
     let destination = page_key(&resolved.url);
     let source = page_key(&url_desc.url);
@@ -710,7 +628,7 @@ fn referenced_links_appendix(referenced: Vec<Section>) -> Section {
 mod tests {
     use super::dom::parse_html_document;
     use super::*;
-    use rknit_api::contract::has_no_page;
+    use rknit_api::contract::{has_no_page, missing_page};
 
     fn referenced(div: &str, page: &str) -> Vec<String> {
         let doc = parse_html_document(div);
@@ -737,7 +655,8 @@ mod tests {
             url: "https://site.com/old".into(),
             ..Default::default()
         };
-        let page = read_page(&original, &Redirect).unwrap();
+        let page = read_page(&original, &Redirect, true).unwrap();
+        assert!(read_page(&original, &Redirect, false).unwrap().links.is_empty());
         assert_eq!(page.section.attribution.source, original.url);
         let mut links = vec![];
         visit_inlines(&page.section.blocks, &mut |inline| {
@@ -1081,11 +1000,16 @@ over two lines"}</script></head>
             ..Default::default()
         };
         let source = WebSource {
-            urls: vec![page("gone", &[]), page("a", &["a/1"]), page("b", &[])],
+            urls: vec![
+                page("excluded", &[]),
+                page("gone", &[]),
+                page("a", &["a/1"]),
+                page("b", &[]),
+            ],
             follow_internal_links: false,
             jobs: 1,
             downloader: Arc::new(Recording(std::sync::Mutex::new(vec![]))),
-            excluded: vec![],
+            excluded: vec![page("excluded", &[]).url],
             retries: Retries::default(),
         };
         let taking = Arc::new(TakesSoFar(std::sync::Mutex::new(vec![])));
@@ -1225,7 +1149,7 @@ over two lines"}</script></head>
         let progress: Arc<dyn ProgressTracker> = recording.clone();
         let document = WebSource::new(urls.to_vec(), recording).read(&progress).unwrap();
         assert_eq!(document.sections[0].title, "https://site.com/gone");
-        assert_eq!(document.details, proposed_details(Some(&document.sections[1]), ""));
+        assert_eq!(document.details, proposed_details(&document.sections[1], ""));
         assert_ne!(document.details.title, "https://site.com/gone");
     }
 

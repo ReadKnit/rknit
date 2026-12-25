@@ -545,3 +545,20 @@ test('multi-file plugins, combined plugin zips, and held documents are exported 
     message: 'Each plugin exported with others must specify a `folder` string',
   });
 });
+
+test('a redirected page uses the final address for links and assets and keeps the original source', () => {
+  const address = 'https://site.example/old';
+  const files = [];
+  const loader = {
+    page: url => url.endsWith('/robots.txt') ? '' : ({ text: readFileSync(new URL('redirected.html', fixtures), 'utf8'), url: 'https://site.example/guide/index.html' }),
+    file(url) {
+      files.push(url);
+      return Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
+    },
+  };
+  const doc = readPages({ urls: [{ url: address }] }, loader, observer());
+  assert.equal(doc.sections[0].attribution.source, address);
+  assert.ok(doc.sections[0].blocks.some(block => block.content?.some(inline => inline.href === 'https://site.example/guide/notes.html')));
+  assert.ok(files.includes('https://site.example/guide/images/bird.png'));
+  assert.equal(doc.assets.length, 1);
+});

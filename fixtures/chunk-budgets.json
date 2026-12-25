@@ -1,8 +1,78 @@
 [
-  { "text": "🙂", "max_tokens": 1, "fits": false },
-  { "text": "🙂", "max_tokens": 4, "fits": true },
-  { "text": "a🙂b", "max_tokens": 3, "fits": false },
-  { "text": "a🙂b", "max_tokens": 4, "fits": true },
-  { "text": "é", "max_tokens": 1, "fits": false },
-  { "text": "é", "max_tokens": 2, "fits": true }
+  {"text": "🙂", "max_tokens": 1, "fits": false},
+  {"text": "🙂", "max_tokens": 4, "fits": true},
+  {"text": "a🙂b", "max_tokens": 3, "fits": false},
+  {"text": "a🙂b", "max_tokens": 4, "fits": true},
+  {"text": "é", "max_tokens": 1, "fits": false},
+  {"text": "é", "max_tokens": 2, "fits": true},
+  {
+    "name": "link",
+    "max_tokens": 26,
+    "blocks": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "link",
+            "href": "https://x.test",
+            "content": [{"type": "text", "text": "alpha bravo charlie delta echo"}]
+          }
+        ]
+      }
+    ],
+    "expected": [
+      ["[alpha](https://x.test)", "alpha"],
+      ["[bravo](https://x.test)", "bravo"],
+      ["[charlie](https://x.test)", "charlie"],
+      ["[delta](https://x.test)", "delta"],
+      ["[echo](https://x.test)", "echo"]
+    ]
+  },
+  {
+    "name": "fence",
+    "max_tokens": 22,
+    "blocks": [{"type": "code", "language": "rust", "text": "one();\ntwo();\nthree();\nfour();"}],
+    "expected": [
+      ["```rust\none();\n```", "one();"],
+      ["```rust\ntwo();\n```", "two();"],
+      ["```rust\nthree();\n```", "three();"],
+      ["```rust\nfour();\n```", "four();"]
+    ]
+  },
+  {
+    "name": "caption",
+    "max_tokens": 17,
+    "blocks": [
+      {
+        "type": "table",
+        "caption": [{"type": "text", "text": "Garden birds"}],
+        "rows": [
+          [{"header": true, "content": [{"type": "text", "text": "Species"}]}],
+          [{"header": false, "content": [{"type": "text", "text": "Sparrow robin finch thrush"}]}]
+        ]
+      }
+    ],
+    "expected": [
+      ["Garden birds", "Garden birds"],
+      ["Species: Sparrow", "Species: Sparrow"],
+      ["robin finch", "robin finch"],
+      ["thrush", "thrush"]
+    ]
+  },
+  {
+    "name": "overlap",
+    "max_tokens": 32,
+    "overlap_tokens": 10,
+    "blocks": [
+      {
+        "type": "paragraph",
+        "content": [{"type": "link", "href": "x", "content": [{"type": "text", "text": "alpha bravo charlie delta"}]}]
+      },
+      {"type": "paragraph", "content": [{"type": "text", "text": "echo foxtrot golf hotel"}]}
+    ],
+    "expected": [
+      ["[alpha bravo charlie delta](x)", "alpha bravo charlie delta"],
+      ["delta\n\necho foxtrot golf hotel", "delta\n\necho foxtrot golf hotel"]
+    ]
+  }
 ]

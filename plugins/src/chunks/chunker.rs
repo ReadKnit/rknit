@@ -194,7 +194,7 @@ fn walk_sections(
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Unit {
     markdown: String,
     text: String,
@@ -385,90 +385,58 @@ fn pack_section_units(
         let primary_path = &units[cursor].heading_path;
         let prefix = formatted_header(primary_path, config, tokenizer);
 
-        let mut window: Vec<(bool, Unit)> = Vec::new();
+        // Whole overlap units and new content are contiguous. Only a partial
+        // tail needs its own storage while probing different window sizes.
+        let cost = |slice: &[Unit], tail: Option<&Unit>| {
+            let (md, text) = assemble_payload(prefix.as_deref(), tail, slice);
+            tokenizer.count(&md).max(tokenizer.count(&text))
+        };
+        let mut start = cursor;
+        let mut tail = None;
         if cursor > 0 && config.overlap_tokens > 0 {
-            let mut overlap_selected: Vec<Unit> = Vec::new();
-            let mut back = cursor;
-            while back > 0 {
-                let candidate = &units[back - 1];
-                let mut probe = vec![candidate.clone()];
-                probe.extend(overlap_selected.iter().cloned());
-                let (md, txt) = assemble_payload(&prefix, &probe);
-                let overlap_cost = tokenizer
-                    .count(&md)
-                    .max(tokenizer.count(&txt))
-                    .saturating_sub(prefix.as_deref().map_or(0, |p| tokenizer.count(p)));
-                let mut with_next = probe.clone();
-                with_next.push(units[cursor].clone());
-                let (next_md, next_txt) = assemble_payload(&prefix, &with_next);
-                if overlap_cost <= config.overlap_tokens
-                    && tokenizer.count(&next_md).max(tokenizer.count(&next_txt)) <= config.max_tokens
-                {
-                    overlap_selected = probe;
-                    back -= 1;
-                } else {
+            let header_cost = prefix.as_deref().map_or(0, |p| tokenizer.count(p));
+            while start > 0 {
+                let overlap = cost(&units[start - 1..cursor], None).saturating_sub(header_cost);
+                if overlap > config.overlap_tokens || cost(&units[start - 1..=cursor], None) > config.max_tokens {
                     break;
                 }
+                start -= 1;
             }
-
-            if overlap_selected.is_empty() {
-                if let Some(tail_unit) = trailing_overlap_slice(&units[cursor - 1], config.overlap_tokens, tokenizer) {
-                    let probe = vec![tail_unit.clone(), units[cursor].clone()];
-                    let (next_md, next_txt) = assemble_payload(&prefix, &probe);
-                    if tokenizer.count(&next_md).max(tokenizer.count(&next_txt)) <= config.max_tokens {
-                        overlap_selected.push(tail_unit);
-                    }
-                }
-            }
-
-            for u in overlap_selected {
-                window.push((true, u));
+            if start == cursor {
+                tail = trailing_overlap_slice(&units[cursor - 1], config.overlap_tokens, tokenizer)
+                    .filter(|part| cost(&units[cursor..=cursor], Some(part)) <= config.max_tokens);
             }
         }
 
-        window.push((false, units[cursor].clone()));
         let mut next_cursor = cursor + 1;
-
-        while next_cursor < units.len() {
-            let candidate = &units[next_cursor];
-            let mut probe_units: Vec<Unit> = window.iter().map(|(_, u)| u.clone()).collect();
-            probe_units.push(candidate.clone());
-            let (md, txt) = assemble_payload(&prefix, &probe_units);
-            if tokenizer.count(&md).max(tokenizer.count(&txt)) <= config.max_tokens {
-                window.push((false, candidate.clone()));
-                next_cursor += 1;
-            } else {
-                break;
-            }
+        while next_cursor < units.len() && cost(&units[start..=next_cursor], tail.as_ref()) <= config.max_tokens {
+            next_cursor += 1;
         }
-
-        let plain_units: Vec<Unit> = window.iter().map(|(_, u)| u.clone()).collect();
-        let (mut markdown, mut text) = assemble_payload(&prefix, &plain_units);
+        let window = &units[start..next_cursor];
+        let (mut markdown, mut text) = assemble_payload(prefix.as_deref(), tail.as_ref(), window);
         let mut token_count = tokenizer.count(&markdown);
         let mut text_token_count = tokenizer.count(&text);
         // A separator can cost more tokens when the body follows it.
         // Omit the repeated heading before giving up on the complete body.
         if prefix.is_some() && token_count.max(text_token_count) > config.max_tokens {
-            (markdown, text) = assemble_payload(&None, &plain_units);
+            (markdown, text) = assemble_payload(None, tail.as_ref(), window);
             token_count = tokenizer.count(&markdown);
             text_token_count = tokenizer.count(&text);
         }
 
-        let anchor = window
+        let anchor = units[cursor..next_cursor]
             .iter()
-            .filter(|(is_overlap, _)| !*is_overlap)
-            .find_map(|(_, u)| u.anchor.clone())
-            .or_else(|| window.iter().find_map(|(_, u)| u.anchor.clone()));
-
+            .chain(tail.iter())
+            .chain(&units[start..cursor])
+            .find_map(|unit| unit.anchor.clone());
         let mut seen_images = HashSet::new();
-        let mut images = Vec::new();
-        for (_, u) in &window {
-            for img in &u.images {
-                if seen_images.insert((img.src.clone(), img.alt.clone())) {
-                    images.push(img.clone());
-                }
-            }
-        }
+        let images = tail
+            .iter()
+            .chain(window)
+            .flat_map(|unit| &unit.images)
+            .filter(|img| seen_images.insert((&img.src, &img.alt)))
+            .cloned()
+            .collect();
 
         let source_url = section.attribution.source.clone();
         let citation_url = make_citation_url(&source_url, anchor.as_deref());
@@ -516,13 +484,17 @@ fn trailing_overlap_slice(unit: &Unit, overlap_tokens: usize, tokenizer: &dyn To
     }
     let start_txt = tokenizer.suffix_within(&unit.text, overlap_tokens);
     let tail_txt = snap_to_word_start(&unit.text, start_txt).trim();
-    let start_md = tokenizer.suffix_within(&unit.markdown, overlap_tokens);
-    let tail_md = snap_to_word_start(&unit.markdown, start_md).trim();
-    if tail_txt.is_empty() || tail_md.is_empty() {
+    // Overlap is a single source span. A Markdown suffix can start inside
+    // a destination or closing delimiter even when the visible words fit.
+    if tail_txt.is_empty() {
+        return None;
+    }
+    let markdown = crate::markdown::escape_text(tail_txt);
+    if tokenizer.count(&markdown) > overlap_tokens {
         return None;
     }
     Some(Unit {
-        markdown: tail_md.to_string(),
+        markdown,
         text: tail_txt.to_string(),
         heading_path: unit.heading_path.clone(),
         anchor: unit.anchor.clone(),
@@ -547,34 +519,21 @@ fn snap_to_word_start(text: &str, start: usize) -> &str {
     &text[start..]
 }
 
-fn assemble_payload(prefix: &Option<String>, units: &[Unit]) -> (String, String) {
-    let body_md = units
-        .iter()
-        .map(|u| u.markdown.as_str())
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let body_txt = units
-        .iter()
-        .map(|u| u.text.as_str())
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    match prefix {
-        Some(p) if !p.is_empty() => (
-            if body_md.is_empty() {
-                p.trim_end().to_string()
-            } else {
-                format!("{}{}", p, body_md)
-            },
-            if body_txt.is_empty() {
-                p.trim_end().to_string()
-            } else {
-                format!("{}{}", p, body_txt)
-            },
-        ),
-        _ => (body_md, body_txt),
-    }
+fn assemble_payload(prefix: Option<&str>, tail: Option<&Unit>, units: &[Unit]) -> (String, String) {
+    let prefix = prefix.unwrap_or_default();
+    let join = |field: fn(&Unit) -> &str| {
+        let mut parts = tail.into_iter().chain(units).map(field).filter(|s| !s.is_empty());
+        let Some(first) = parts.next() else {
+            return prefix.trim_end().to_owned();
+        };
+        let mut body = format!("{prefix}{first}");
+        for part in parts {
+            body.push_str("\n\n");
+            body.push_str(part);
+        }
+        body
+    };
+    (join(|u| &u.markdown), join(|u| &u.text))
 }
 
 fn formatted_header(heading_path: &[String], config: &ChunkConfig, tokenizer: &dyn Tokenizer) -> Option<String> {
@@ -619,17 +578,15 @@ fn merge_two_units(first: &Unit, second: &Unit) -> Unit {
             images.push(img.clone());
         }
     }
+    fn join(a: &str, b: &str) -> String {
+        if a.is_empty() || b.is_empty() {
+            return format!("{a}{b}");
+        }
+        format!("{a}\n\n{b}")
+    }
     Unit {
-        markdown: match (first.markdown.is_empty(), second.markdown.is_empty()) {
-            (true, _) => second.markdown.clone(),
-            (_, true) => first.markdown.clone(),
-            _ => format!("{}\n\n{}", first.markdown, second.markdown),
-        },
-        text: match (first.text.is_empty(), second.text.is_empty()) {
-            (true, _) => second.text.clone(),
-            (_, true) => first.text.clone(),
-            _ => format!("{}\n\n{}", first.text, second.text),
-        },
+        markdown: join(&first.markdown, &second.markdown),
+        text: join(&first.text, &second.text),
         heading_path: second.heading_path.clone(),
         anchor: first.anchor.clone().or_else(|| second.anchor.clone()),
         images,
@@ -726,35 +683,34 @@ fn decompose_table(
     let mut out = Vec::new();
     let mut i = 1usize;
     while i < rows.len() {
-        let mut batch = vec![header_row.clone()];
-        let mut j = i;
-        while j < rows.len() {
-            let mut probe = batch.clone();
-            probe.push(rows[j].clone());
-            let table_block = Block::new(BlockKind::Table {
-                caption: caption.to_vec(),
-                rows: probe.clone(),
-            });
-            let unit = render_blocks_unit(&[table_block], heading_path, anchor.clone(), include_image_alt);
-            if unit_tokens(&unit, tokenizer) <= budget {
-                batch = probe;
-                j += 1;
-            } else {
-                break;
-            }
-        }
-        if j > i {
-            let table_block = Block::new(BlockKind::Table {
+        // Grow exponentially, then bisect the last interval. Reuse the
+        // largest measured fit instead of rendering every prefix twice.
+        let mut fits = i;
+        let mut end = i + 1;
+        let mut over = None;
+        let mut best = None;
+        while end > fits {
+            let mut batch = vec![header_row.clone()];
+            batch.extend_from_slice(&rows[i..end]);
+            let table = Block::new(BlockKind::Table {
                 caption: caption.to_vec(),
                 rows: batch,
             });
-            out.push(render_blocks_unit(
-                &[table_block],
-                heading_path,
-                anchor.clone(),
-                include_image_alt,
-            ));
-            i = j;
+            let unit = render_blocks_unit(&[table], heading_path, anchor.clone(), include_image_alt);
+            if unit_tokens(&unit, tokenizer) <= budget {
+                best = Some(unit);
+                fits = end;
+            } else {
+                over = Some(end);
+            }
+            end = match over {
+                Some(limit) => fits + (limit - fits) / 2,
+                None => (fits + (fits - i)).min(rows.len()),
+            };
+        }
+        if let Some(unit) = best {
+            out.push(unit);
+            i = fits;
         } else {
             out.extend(linearize_oversized_table(
                 caption,
@@ -913,6 +869,21 @@ fn decompose_code(
     out
 }
 
+// Lists and definition groups stop at the first oversized prefix. Keep
+// the last successful rendering instead of rebuilding it after the search.
+fn fitting_prefix(
+    start: usize,
+    len: usize,
+    budget: usize,
+    tokenizer: &dyn Tokenizer,
+    render: impl Fn(usize) -> Unit,
+) -> Option<(usize, Unit)> {
+    (start + 1..=len)
+        .map(|end| (end, render(end)))
+        .take_while(|(_, unit)| unit_tokens(unit, tokenizer) <= budget)
+        .last()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decompose_list(
     ordered: bool,
@@ -927,34 +898,16 @@ fn decompose_list(
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < items.len() {
-        let mut j = i + 1;
-        let mut fits = 0usize;
-        while j <= items.len() {
-            let sub_list = Block::new(BlockKind::List {
+        let prefix = fitting_prefix(i, items.len(), budget, tokenizer, |end| {
+            let list = Block::new(BlockKind::List {
                 ordered,
                 start: start.saturating_add(i as u32),
-                items: items[i..j].to_vec(),
+                items: items[i..end].to_vec(),
             });
-            let unit = render_blocks_unit(&[sub_list], heading_path, anchor.clone(), include_image_alt);
-            if unit_tokens(&unit, tokenizer) <= budget {
-                fits = j;
-                j += 1;
-            } else {
-                break;
-            }
-        }
-        if fits > i {
-            let sub_list = Block::new(BlockKind::List {
-                ordered,
-                start: start.saturating_add(i as u32),
-                items: items[i..fits].to_vec(),
-            });
-            out.push(render_blocks_unit(
-                &[sub_list],
-                heading_path,
-                anchor.clone(),
-                include_image_alt,
-            ));
+            render_blocks_unit(&[list], heading_path, anchor.clone(), include_image_alt)
+        });
+        if let Some((fits, unit)) = prefix {
+            out.push(unit);
             i = fits;
         } else {
             let item_anchor = items[i]
@@ -1001,66 +954,29 @@ fn decompose_definitions(
     include_image_alt: bool,
     tokenizer: &dyn Tokenizer,
 ) -> Vec<Unit> {
-    let mut groups: Vec<Vec<Definition>> = Vec::new();
-    for entry in entries {
-        match entry {
-            Definition::Term { .. } => {
-                if groups
-                    .last()
-                    .is_some_and(|g| g.iter().all(|e| matches!(e, Definition::Term { .. })))
-                {
-                    groups.last_mut().unwrap().push(entry.clone());
-                } else {
-                    groups.push(vec![entry.clone()]);
-                }
-            }
-            Definition::Description { .. } => {
-                if let Some(last) = groups.last_mut() {
-                    last.push(entry.clone());
-                } else {
-                    groups.push(vec![entry.clone()]);
-                }
-            }
-        }
-    }
-
+    // Consecutive terms share the descriptions that follow them.
+    let groups: Vec<_> = entries
+        .chunk_by(|a, b| !matches!((a, b), (Definition::Description { .. }, Definition::Term { .. })))
+        .collect();
+    let render = |entries| {
+        let block = Block::new(BlockKind::Definitions { entries });
+        render_blocks_unit(&[block], heading_path, anchor.clone(), include_image_alt)
+    };
     let mut out = Vec::new();
-    let mut i = 0usize;
+    let mut i = 0;
     while i < groups.len() {
-        let mut j = i + 1;
-        let mut fits = 0usize;
-        while j <= groups.len() {
-            let flat: Vec<Definition> = groups[i..j].iter().flatten().cloned().collect();
-            let dl = Block::new(BlockKind::Definitions { entries: flat });
-            let unit = render_blocks_unit(&[dl], heading_path, anchor.clone(), include_image_alt);
-            if unit_tokens(&unit, tokenizer) <= budget {
-                fits = j;
-                j += 1;
-            } else {
-                break;
-            }
-        }
-        if fits > i {
-            let flat: Vec<Definition> = groups[i..fits].iter().flatten().cloned().collect();
-            let dl = Block::new(BlockKind::Definitions { entries: flat });
-            out.push(render_blocks_unit(
-                &[dl],
-                heading_path,
-                anchor.clone(),
-                include_image_alt,
-            ));
+        let prefix = fitting_prefix(i, groups.len(), budget, tokenizer, |end| {
+            render(groups[i..end].concat())
+        });
+        if let Some((fits, unit)) = prefix {
+            out.push(unit);
             i = fits;
         } else {
             let mut pending_term: Option<Unit> = None;
-            for entry in &groups[i] {
+            for entry in groups[i] {
                 match entry {
-                    Definition::Term { content } => {
-                        let term_block = Block::new(BlockKind::Definitions {
-                            entries: vec![Definition::Term {
-                                content: content.clone(),
-                            }],
-                        });
-                        let u = render_blocks_unit(&[term_block], heading_path, anchor.clone(), include_image_alt);
+                    Definition::Term { .. } => {
+                        let u = render(vec![entry.clone()]);
                         pending_term = Some(match pending_term {
                             Some(prev) => merge_two_units(&prev, &u),
                             None => u,
@@ -1075,13 +991,11 @@ fn decompose_definitions(
                                     let merged = merge_two_units(&term, &sub);
                                     if unit_tokens(&merged, tokenizer) <= budget {
                                         out.push(merged);
-                                    } else {
-                                        out.extend(enforce_unit_budget(term, budget, tokenizer));
-                                        out.extend(enforce_unit_budget(sub, budget, tokenizer));
+                                        continue;
                                     }
-                                } else {
-                                    out.extend(enforce_unit_budget(sub, budget, tokenizer));
+                                    out.extend(enforce_unit_budget(term, budget, tokenizer));
                                 }
+                                out.extend(enforce_unit_budget(sub, budget, tokenizer));
                             }
                         }
                     }
@@ -1143,170 +1057,101 @@ fn decompose_inlines(
     include_image_alt: bool,
     tokenizer: &dyn Tokenizer,
 ) -> Vec<Unit> {
-    let atoms = inline_atoms(content, include_image_alt);
     let mut out = Vec::new();
-    let mut cur_md = String::new();
-    let mut cur_txt = String::new();
-    let mut cur_imgs: Vec<ChunkImage> = Vec::new();
-    let mut cur_anchor = anchor.clone();
-
-    let flush =
-        |md: &mut String, txt: &mut String, imgs: &mut Vec<ChunkImage>, anc: &Option<String>, out: &mut Vec<Unit>| {
-            let clean_md = md.trim().to_string();
-            let clean_txt = txt.trim().to_string();
-            md.clear();
-            txt.clear();
-            let taken_imgs = std::mem::take(imgs);
-            if !clean_md.is_empty() || !clean_txt.is_empty() {
-                out.push(Unit {
-                    markdown: clean_md,
-                    text: clean_txt,
-                    heading_path: heading_path.to_vec(),
-                    anchor: anc.clone(),
-                    images: taken_imgs,
-                });
-            }
-        };
-
-    for atom in atoms {
-        if let Some(a) = &atom.anchor {
-            cur_anchor = Some(a.clone());
-        }
-        if atom.md.is_empty() && atom.txt.is_empty() {
-            continue;
-        }
-        let candidate_md = format!("{}{}", cur_md, atom.md);
-        let candidate_txt = format!("{}{}", cur_txt, atom.txt);
-        if tokenizer
-            .count(candidate_md.trim())
-            .max(tokenizer.count(candidate_txt.trim()))
-            <= budget
-        {
-            cur_md = candidate_md;
-            cur_txt = candidate_txt;
-            for img in atom.images {
-                if !cur_imgs.contains(&img) {
-                    cur_imgs.push(img);
-                }
-            }
-        } else {
-            flush(&mut cur_md, &mut cur_txt, &mut cur_imgs, &cur_anchor, &mut out);
-            if tokenizer.count(atom.md.trim()).max(tokenizer.count(atom.txt.trim())) <= budget {
-                cur_md = atom.md;
-                cur_txt = atom.txt;
-                cur_imgs = atom.images;
-            } else {
-                let atom_unit = Unit {
-                    markdown: atom.md.trim().to_string(),
-                    text: atom.txt.trim().to_string(),
-                    heading_path: heading_path.to_vec(),
-                    anchor: cur_anchor.clone(),
-                    images: atom.images,
-                };
-                out.extend(enforce_unit_budget(atom_unit, budget, tokenizer));
-            }
-        }
-    }
-    flush(&mut cur_md, &mut cur_txt, &mut cur_imgs, &cur_anchor, &mut out);
-    out
-}
-
-struct InlineAtom {
-    md: String,
-    txt: String,
-    anchor: Option<String>,
-    images: Vec<ChunkImage>,
-}
-
-fn inline_atoms(content: &[Inline], include_image_alt: bool) -> Vec<InlineAtom> {
-    let none = HashSet::new();
-    let md_renderer = Markdown {
-        href: &|href| href.to_string(),
-        linked_anchors: &none,
+    let mut current = Unit {
+        anchor,
+        ..Unit::default()
     };
-    let mut atoms = Vec::new();
+    let fits = |md: &str, text: &str| tokenizer.count(md.trim()).max(tokenizer.count(text.trim())) <= budget;
+    let take = |unit: &mut Unit| {
+        let mut part = std::mem::take(unit);
+        unit.anchor.clone_from(&part.anchor);
+        part.markdown = part.markdown.trim().to_owned();
+        part.text = part.text.trim().to_owned();
+        part.heading_path = heading_path.to_vec();
+        part
+    };
+    let mut append = |mut part: Unit, href: Option<&str>| {
+        if part.anchor.is_some() {
+            current.anchor = part.anchor.take();
+        }
+        if part.markdown.is_empty() && part.text.is_empty() {
+            return;
+        }
+        let md = format!("{}{}", current.markdown, part.markdown);
+        let text = format!("{}{}", current.text, part.text);
+        if !fits(&md, &text) {
+            let previous = take(&mut current);
+            if !previous.is_empty() {
+                out.push(previous);
+            }
+            part.anchor = current.anchor.take();
+            current = part;
+            if !fits(&current.markdown, &current.text) {
+                out.extend(split_spans(take(&mut current), href, budget, tokenizer));
+            }
+            return;
+        }
+        current.markdown = md;
+        current.text = text;
+        for image in part.images {
+            if !current.images.contains(&image) {
+                current.images.push(image);
+            }
+        }
+    };
+
+    let plain = |text: &str| Unit {
+        markdown: crate::markdown::escape_text(text),
+        text: text.into(),
+        ..Unit::default()
+    };
     for inline in content {
         match inline {
             Inline::Text { text } => {
                 for sentence in split_sentences(text) {
-                    let md = crate::markdown::escape_text(&sentence);
-                    atoms.push(InlineAtom {
-                        md,
-                        txt: sentence,
-                        anchor: None,
-                        images: vec![],
-                    });
+                    append(plain(sentence), None);
                 }
             }
-            Inline::LineBreak => atoms.push(InlineAtom {
-                md: "\n".to_string(),
-                txt: "\n".to_string(),
-                anchor: None,
-                images: vec![],
-            }),
-            Inline::Anchor { id } => atoms.push(InlineAtom {
-                md: String::new(),
-                txt: String::new(),
-                anchor: Some(id.clone()),
-                images: vec![],
-            }),
+            Inline::LineBreak => append(plain("\n"), None),
+            Inline::Anchor { id } => append(
+                Unit {
+                    anchor: Some(id.clone()),
+                    ..Unit::default()
+                },
+                None,
+            ),
             other => {
-                let alone = [Block::paragraph(vec![other.clone()])];
-                let md = md_renderer.blocks(&alone);
-                let txt = blocks_plain(&alone, include_image_alt);
-                let mut images = Vec::new();
-                collect_images(&alone, &mut images);
-                let mut found_anchor = None;
-                visit_inlines(&alone, &mut |inl| {
-                    if found_anchor.is_none() {
-                        if let Inline::Anchor { id } = inl {
-                            found_anchor = Some(id.clone());
-                        }
-                    }
-                });
-                atoms.push(InlineAtom {
-                    md,
-                    txt,
-                    anchor: found_anchor,
-                    images,
-                });
+                let block = Block::paragraph(vec![other.clone()]);
+                let anchor = first_anchor_of_block(&block);
+                let href = match other {
+                    Inline::Link { href, .. } => Some(href.as_str()),
+                    _ => None,
+                };
+                append(render_blocks_unit(&[block], &[], anchor, include_image_alt), href);
             }
         }
     }
-    atoms
+    if !current.is_empty() {
+        out.push(take(&mut current));
+    }
+    out
 }
 
-fn split_sentences(text: &str) -> Vec<String> {
+fn split_sentences(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let mut start = 0usize;
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let mut i = 0usize;
-    while i < chars.len() {
-        let (_, c) = chars[i];
-        if matches!(c, '.' | '!' | '?' | ';') {
-            if let Some(&(ws_idx, next)) = chars.get(i + 1) {
-                if next.is_whitespace() {
-                    let mut end = ws_idx + next.len_utf8();
-                    let mut k = i + 2;
-                    while let Some(&(idx, w)) = chars.get(k) {
-                        if w.is_whitespace() {
-                            end = idx + w.len_utf8();
-                            k += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    out.push(text[start..end].to_string());
-                    start = end;
-                    i = k;
-                    continue;
-                }
-            }
+    let mut start = 0;
+    for (at, mark) in text.match_indices(['.', '!', '?', ';']) {
+        let rest = &text[at + mark.len()..];
+        let next = rest.trim_start();
+        if rest.len() != next.len() {
+            let end = text.len() - next.len();
+            out.push(&text[start..end]);
+            start = end;
         }
-        i += 1;
     }
     if start < text.len() {
-        out.push(text[start..].to_string());
+        out.push(&text[start..]);
     }
     out
 }
@@ -1316,24 +1161,47 @@ fn enforce_unit_budget(unit: Unit, budget: usize, tokenizer: &dyn Tokenizer) -> 
     if unit_tokens(&unit, tokenizer) <= budget {
         return vec![unit];
     }
-    let md_parts = split_plain_string(&unit.markdown, budget, tokenizer);
-    let txt_parts = split_plain_string(&unit.text, budget, tokenizer);
-    let len = md_parts.len().max(txt_parts.len());
-    let mut out = Vec::with_capacity(len);
-    for idx in 0..len {
-        let md = md_parts.get(idx).cloned().unwrap_or_default();
-        let txt = txt_parts.get(idx).cloned().unwrap_or_else(|| md.clone());
-        if !md.trim().is_empty() || !txt.trim().is_empty() {
-            out.push(Unit {
-                markdown: md,
-                text: txt,
+    split_spans(unit, None, budget, tokenizer)
+}
+
+// Split visible content once. Retain a link on each slice when its syntax
+// fits. If even the destination is too long, keep the complete visible label.
+fn split_spans(unit: Unit, href: Option<&str>, budget: usize, tokenizer: &dyn Tokenizer) -> Vec<Unit> {
+    let visible = !unit.text.is_empty();
+    let destination = href.filter(|_| visible).map(crate::markdown::link_destination);
+    let overhead = destination
+        .as_ref()
+        .map_or(0, |url| tokenizer.count(&format!("[]({url})")));
+    let available = if overhead < budget { budget - overhead } else { budget };
+    // Never put the path of an unlabelled image in the embedding text.
+    let source = if visible { &unit.text } else { &unit.markdown };
+    let mut images = unit.images;
+    split_plain_string(source, available, tokenizer)
+        .into_iter()
+        .map(|part| {
+            let mut markdown = if visible && unit.markdown != unit.text {
+                crate::markdown::escape_text(&part)
+            } else {
+                part.clone()
+            };
+            if tokenizer.count(&markdown) > budget {
+                markdown.clone_from(&part);
+            }
+            if let Some(url) = &destination {
+                let linked = format!("[{markdown}]({url})");
+                if tokenizer.count(&linked) <= budget {
+                    markdown = linked;
+                }
+            }
+            Unit {
+                markdown,
+                text: if visible { part } else { String::new() },
                 heading_path: unit.heading_path.clone(),
                 anchor: unit.anchor.clone(),
-                images: if idx == 0 { unit.images.clone() } else { vec![] },
-            });
-        }
-    }
-    out
+                images: std::mem::take(&mut images),
+            }
+        })
+        .collect()
 }
 
 fn split_plain_string(text: &str, budget: usize, tokenizer: &dyn Tokenizer) -> Vec<String> {
@@ -1521,22 +1389,35 @@ mod tests {
     fn byte_token_budgets_preserve_all_text_or_fail() {
         #[derive(Deserialize)]
         struct Case {
+            #[serde(default)]
             text: String,
             max_tokens: usize,
+            #[serde(default)]
             fits: bool,
+            #[serde(default)]
+            blocks: Vec<Block>,
+            #[serde(default)]
+            overlap_tokens: usize,
+            expected: Option<Vec<(String, String)>>,
         }
         let cases: Vec<Case> = serde_json::from_str(include_str!("../../../fixtures/chunk-budgets.json")).unwrap();
         let tokenizer = crate::chunks::tokenizer::TiktokenTokenizer::from_bytes("bytes", b"YQ== 0").unwrap();
         for case in cases {
-            let doc = doc_from_html("", "", "https://example.org/", &format!("<p>{}</p>", case.text));
+            let mut doc = doc_from_html("", "", "https://example.org/", &format!("<p>{}</p>", case.text));
+            if !case.blocks.is_empty() {
+                doc.sections[0].blocks = case.blocks;
+            }
             let config = ChunkConfig {
                 max_tokens: case.max_tokens,
-                overlap_tokens: 0,
+                overlap_tokens: case.overlap_tokens,
                 prepend_heading_path: false,
                 ..Default::default()
             };
             let result = chunk_document(&doc, &config, &tokenizer);
-            if case.fits {
+            if let Some(expected) = case.expected {
+                let pairs: Vec<_> = result.unwrap().into_iter().map(|c| (c.markdown, c.text)).collect();
+                assert_eq!(pairs, expected);
+            } else if case.fits {
                 let chunks = result.unwrap();
                 assert_eq!(
                     chunks.iter().map(|chunk| chunk.text.as_str()).collect::<String>(),

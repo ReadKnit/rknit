@@ -22,7 +22,7 @@ fn sending_error_code(error: &reqwest::Error) -> ErrorCode {
     }
 }
 
-fn retry_after(header: &str) -> Option<Duration> {
+pub fn retry_after(header: &str) -> Option<Duration> {
     let header = header.trim();
     if let Ok(seconds) = header.parse::<u64>() {
         return Some(Duration::from_secs(seconds));
@@ -85,23 +85,14 @@ pub fn download_url_content(url: &str) -> Result<Vec<u8>> {
     Ok(content)
 }
 
-pub fn download_page(url: &str) -> Result<(String, String)> {
+pub fn download_page(url: &str, require_html: bool) -> Result<(String, String)> {
     let response = send(client().get(url), url, "getting content of", "downloading content of")?;
-    let address = response.url().to_string();
-    let html = response.text().map_err(|e| cut_short(url, e))?;
-    Ok((html, address))
-}
-
-pub fn download_chapter(url: &str) -> Result<(String, String)> {
-    let response = send(client().get(url), url, "getting content of", "downloading content of")?;
-    if !is_html(&response) {
+    if require_html && !is_html(&response) {
         return Err(Error::new(format!("{url} is not a web page")));
     }
     let address = response.url().to_string();
-    response
-        .text()
-        .map(|html| (html, address))
-        .map_err(|e| cut_short(url, e))
+    let html = response.text().map_err(|e| cut_short(url, e))?;
+    Ok((html, address))
 }
 
 pub fn is_html_url(url: &str) -> Result<bool> {

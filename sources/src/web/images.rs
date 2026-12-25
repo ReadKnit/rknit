@@ -1,13 +1,7 @@
-use super::Downloader;
-use rknit_api::contract::Result;
-use rknit_api::contract::{visit_inlines, visit_inlines_mut};
-use rknit_api::contract::{Download, Error, ProgressTracker};
+use super::{Downloader, Fetch};
+use rknit_api::contract::{visit_inlines, visit_inlines_mut, Download, Error, Result};
 use rknit_api::ir::{Asset, Block, ImageSource, Inline, MimeType, Missing, MissingKind};
-use std::collections::HashMap;
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
 use url::Url;
 
 const MEDIA_FOLDER: &str = "Images";
@@ -26,108 +20,85 @@ pub(super) fn remote_images(blocks: &[Block], mut visit: impl FnMut(&str, &[Stri
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn download_images(
+    fetch: &mut Fetch,
     pages: &mut [&mut [Block]],
     only: Option<&HashSet<String>>,
-    downloaded: &mut HashMap<String, String>,
-    assets: &mut Vec<Asset>,
-    missing: &mut Vec<Missing>,
-    jobs: usize,
-    downloader: &Arc<dyn Downloader>,
-    observer: &Arc<dyn ProgressTracker>,
 ) -> Result<()> {
     let mut wanted: Vec<(String, Vec<String>)> = vec![];
     let mut seen = HashSet::new();
     for blocks in pages.iter() {
         remote_images(blocks, |url, smaller| {
             if only.is_none_or(|only| only.contains(url))
-                && !downloaded.contains_key(url)
+                && !fetch.downloaded.contains_key(url)
                 && seen.insert(url.to_string())
             {
                 wanted.push((url.to_string(), smaller.to_vec()));
             }
         });
     }
-    if !wanted.is_empty() {
-        observer
-            .will_download_images(u32::try_from(wanted.len()).map_err(|_| Error::new("Too many images to download"))?);
-        downloader.will_download(&wanted.iter().map(|(url, ..)| url.clone()).collect::<Vec<_>>());
+    let scheduled: Vec<_> = wanted.iter().map(|(url, _)| url.clone()).collect();
+    if !scheduled.is_empty() {
+        fetch.progress.will_download_images(
+            u32::try_from(scheduled.len()).map_err(|_| Error::new("Too many images to download"))?,
+        );
+        fetch.downloader.will_download(&scheduled);
     }
 
-    let (sender, receiver) = channel();
-    let stop = Arc::new(AtomicBool::new(false));
-    let pool = super::jobs::Jobs::new(jobs);
-    for (url, smaller) in wanted.clone() {
-        let sender = sender.clone();
-        let stop = stop.clone();
-        let downloader = downloader.clone();
-        let observer = observer.clone();
-        pool.run(move || {
-            if stop.load(Ordering::Relaxed) {
-                return;
-            }
-            if observer.is_cancelled() {
-                stop.store(true, Ordering::Relaxed);
-                let _ = sender.send(Downloaded::Stop(Error::cancelled()));
-                return;
-            }
+    let mut fetched = HashMap::new();
+    super::jobs::run(
+        wanted,
+        fetch.jobs,
+        &fetch.downloader,
+        fetch.progress,
+        |(url, smaller), downloader, observer, send| {
             let mut failure = None;
             for copy in std::iter::once(&url).chain(&smaller) {
-                match download_image(downloader.as_ref(), copy) {
+                match download_image(downloader, copy) {
                     Ok((data, mime_type)) => {
                         observer.did_download(Download {
                             url: copy,
                             media_type: mime_type.to_str(),
                         });
                         let path = format!("{}/{}.{}", MEDIA_FOLDER, stable_name(copy), mime_type.extension());
-                        let _ = sender.send(Downloaded::Image(url.clone(), Asset { path, mime_type, data }));
-                        return;
+                        send(Downloaded::Image(url, Asset { path, mime_type, data }));
+                        return Ok(());
                     }
                     Err(error) => failure = Some(error),
                 }
             }
             if let Some(error) = failure {
                 if error.is_transient() {
-                    let _ = sender.send(Downloaded::Missing(Missing {
+                    send(Downloaded::Missing(Missing {
                         address: url.clone(),
                         kind: MissingKind::Image,
                         reason: error.cause.clone(),
                     }));
                 }
-                let expected_type = mime_type_for_asset_file_name(url.as_str()).unwrap_or(MimeType::JPEG);
-                if observer
-                    .did_fail(
-                        Download {
-                            url: &url,
-                            media_type: expected_type.to_str(),
-                        },
-                        error.clone(),
-                    )
-                    .is_err()
-                {
-                    stop.store(true, Ordering::Relaxed);
-                    let _ = sender.send(Downloaded::Stop(error));
-                }
+                let expected_type = mime_type_for_asset_file_name(&url).unwrap_or(MimeType::JPEG);
+                let download = Download {
+                    url: &url,
+                    media_type: expected_type.to_str(),
+                };
+                observer.did_fail(download, error.clone()).map_err(|_| error)?;
             }
-        });
-    }
-    drop(sender);
-    let mut fetched: HashMap<String, Asset> = HashMap::new();
-    for downloaded in receiver {
-        match downloaded {
+            Ok(())
+        },
+        |result| match result {
             Downloaded::Image(url, asset) => {
                 fetched.insert(url, asset);
             }
-            Downloaded::Missing(item) => missing.push(item),
-            Downloaded::Stop(error) => return Err(error),
-        }
-    }
-    for (url, ..) in wanted {
-        if let Some(asset) = fetched.remove(&url) {
-            downloaded.insert(url, asset.path.clone());
-            if !assets.iter().any(|kept| kept.path == asset.path) {
-                assets.push(asset);
+            Downloaded::Missing(item) => fetch.missing.push(item),
+        },
+    )?;
+    if !fetched.is_empty() {
+        let mut paths: HashSet<_> = fetch.assets.iter().map(|asset| asset.path.clone()).collect();
+        for url in scheduled {
+            if let Some(asset) = fetched.remove(&url) {
+                fetch.downloaded.insert(url, asset.path.clone());
+                if paths.insert(asset.path.clone()) {
+                    fetch.assets.push(asset);
+                }
             }
         }
     }
@@ -135,7 +106,7 @@ pub(super) fn download_images(
         visit_inlines_mut(blocks, &mut |inline| {
             if let Inline::Image { source, .. } = inline {
                 if let ImageSource::Remote { url, .. } = source {
-                    if let Some(path) = downloaded.get(url.as_str()) {
+                    if let Some(path) = fetch.downloaded.get(url.as_str()) {
                         *source = ImageSource::Asset { path: path.clone() };
                     }
                 }
@@ -148,7 +119,6 @@ pub(super) fn download_images(
 enum Downloaded {
     Image(String, Asset),
     Missing(Missing),
-    Stop(Error),
 }
 
 fn download_image(downloader: &dyn Downloader, url: &str) -> Result<(Vec<u8>, MimeType)> {
@@ -200,6 +170,7 @@ fn mime_type_for_asset_file_name(url: &str) -> Option<MimeType> {
 mod tests {
 
     use super::*;
+    use crate::web::WebSource;
     use rknit_api::contract::{Download, NullTracker, ProgressTracker};
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
     use std::sync::Arc;
@@ -265,28 +236,17 @@ mod tests {
         let count = Arc::new(AtomicUsize::new(0));
         let downloader: Arc<dyn Downloader> = Arc::new(CountingDownloader { count: count.clone() });
         let observer: Arc<dyn ProgressTracker> = Arc::new(NullTracker {});
-        let mut downloaded = HashMap::new();
-        let mut assets = vec![];
-        download_images(
-            &mut [blocks.as_mut_slice()],
-            None,
-            &mut downloaded,
-            &mut assets,
-            &mut vec![],
-            2,
-            &downloader,
-            &observer,
-        )
-        .unwrap();
+        let mut fetch = WebSource::new(vec![], downloader).fetch(&observer);
+        download_images(&mut fetch, &mut [&mut blocks], None).unwrap();
         assert_eq!(count.load(AtomicOrdering::SeqCst), 1);
-        assert_eq!(assets.len(), 1);
-        assert_eq!(assets[0].mime_type, MimeType::JPEG);
+        assert_eq!(fetch.assets.len(), 1);
+        assert_eq!(fetch.assets[0].mime_type, MimeType::JPEG);
         assert_eq!(
-            assets[0].path,
+            fetch.assets[0].path,
             format!("Images/{}.jpg", stable_name("http://example.com/a.png"))
         );
         let shown = ImageSource::Asset {
-            path: assets[0].path.clone(),
+            path: fetch.assets[0].path.clone(),
         };
         let mut sources = vec![];
         visit_inlines(&blocks, &mut |inline| {
@@ -297,19 +257,9 @@ mod tests {
         assert_eq!(sources, [shown.clone(), shown]);
 
         let mut later = vec![Block::paragraph(vec![image()])];
-        download_images(
-            &mut [later.as_mut_slice()],
-            None,
-            &mut downloaded,
-            &mut assets,
-            &mut vec![],
-            2,
-            &downloader,
-            &observer,
-        )
-        .unwrap();
+        download_images(&mut fetch, &mut [&mut later], None).unwrap();
         assert_eq!(count.load(AtomicOrdering::SeqCst), 1);
-        assert_eq!(assets.len(), 1);
+        assert_eq!(fetch.assets.len(), 1);
     }
 
     struct SomeCopies {
@@ -365,21 +315,9 @@ mod tests {
         });
         let downloader: Arc<dyn Downloader> = copies.clone();
         let observer: Arc<dyn ProgressTracker> = copies.clone();
-        let mut downloaded = HashMap::new();
-        let mut assets = vec![];
-        let mut missing = vec![];
-        download_images(
-            &mut [blocks.as_mut_slice()],
-            None,
-            &mut downloaded,
-            &mut assets,
-            &mut missing,
-            2,
-            &downloader,
-            &observer,
-        )
-        .unwrap();
-        assert!(missing.is_empty());
+        let mut fetch = WebSource::new(vec![], downloader).fetch(&observer);
+        download_images(&mut fetch, &mut [&mut blocks], None).unwrap();
+        assert!(fetch.missing.is_empty());
 
         let stored = |copy: &str| ImageSource::Asset {
             path: format!("Images/{}.png", stable_name(copy)),
@@ -393,7 +331,15 @@ mod tests {
         assert_eq!(sources[0], stored("http://example.com/whole.png"));
         assert_eq!(sources[1], stored("http://example.com/scaled-650.png"));
         assert!(matches!(&sources[2], ImageSource::Remote { url, .. } if url == "http://example.com/gone.png"));
-        assert_eq!(assets.len(), 2);
+        assert_eq!(fetch.assets.len(), 2);
+        for (asset, source) in fetch.assets.iter().zip(&sources) {
+            assert_eq!(
+                source,
+                &ImageSource::Asset {
+                    path: asset.path.clone()
+                }
+            );
+        }
         assert_eq!(*copies.failures.lock().unwrap(), ["http://example.com/gone.png"]);
     }
 }

@@ -32,9 +32,12 @@ pub fn missing_page<'a>(document: &'a Document, section: &Section) -> Option<&'a
 }
 
 pub fn has_no_page(document: &Document) -> bool {
-    sections_in_order(document)
-        .into_iter()
-        .all(|section| missing_page(document, section).is_some())
+    fn all_missing(document: &Document, sections: &[Section]) -> bool {
+        sections
+            .iter()
+            .all(|section| missing_page(document, section).is_some() && all_missing(document, &section.sections))
+    }
+    all_missing(document, &document.sections)
 }
 
 pub fn anchor_id(raw: &str) -> String {

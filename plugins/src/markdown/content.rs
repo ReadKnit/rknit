@@ -127,13 +127,31 @@ pub struct Markdown<'a> {
 
 impl Markdown<'_> {
     pub fn blocks(&self, blocks: &[Block]) -> String {
+        self.blocks_with_math(blocks, |tex, display| {
+            let dollars = if display { "$$" } else { "$" };
+            format!("{dollars}{tex}{dollars}")
+        })
+    }
+
+    pub(crate) fn blocks_with_math(&self, blocks: &[Block], math: fn(&str, bool) -> String) -> String {
+        Writer { markdown: self, math }.blocks(blocks)
+    }
+}
+
+struct Writer<'a> {
+    markdown: &'a Markdown<'a>,
+    math: fn(&str, bool) -> String,
+}
+
+impl Writer<'_> {
+    fn blocks(&self, blocks: &[Block]) -> String {
         join(self.written(blocks))
     }
 
     fn anchors(&self, anchors: &[String]) -> String {
         anchors
             .iter()
-            .filter(|id| self.linked_anchors.contains(*id))
+            .filter(|id| self.markdown.linked_anchors.contains(*id))
             .map(|id| format!("<a id=\"{}\"></a>", id))
             .collect()
     }
@@ -326,7 +344,7 @@ impl Markdown<'_> {
             Inline::Link { href, content } => {
                 out.push('[');
                 out.push_str(&self.inlines(content));
-                out.push_str(&format!("]({})", link_destination(&(self.href)(href))));
+                out.push_str(&format!("]({})", link_destination(&(self.markdown.href)(href))));
             }
             Inline::Image { source, alt } => {
                 let src = match source {
@@ -337,7 +355,7 @@ impl Markdown<'_> {
             }
             Inline::LineBreak => out.push(LINE_BREAK),
             Inline::Anchor { id } => {
-                if self.linked_anchors.contains(id) {
+                if self.markdown.linked_anchors.contains(id) {
                     out.push_str(&format!("<a id=\"{}\"></a>", id));
                 }
             }
@@ -346,8 +364,7 @@ impl Markdown<'_> {
                 if tex.is_empty() {
                     out.push_str(&escape_text(text));
                 } else {
-                    let dollars = if *display { "$$" } else { "$" };
-                    out.push_str(&format!("{dollars}{tex}{dollars}"));
+                    out.push_str(&(self.math)(&tex, *display));
                 }
             }
         }

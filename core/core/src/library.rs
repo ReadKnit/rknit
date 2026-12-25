@@ -1,8 +1,6 @@
 use super::search::{self, SearchHit};
 use crate::Stored;
-use rknit_api::contract::{
-    has_no_page, sections_in_order, unwrap_missing_local_links, Error, ProgressTracker, Result, Source,
-};
+use rknit_api::contract::{has_no_page, unwrap_missing_local_links, Error, ProgressTracker, Result, Source};
 use rknit_api::ir::{
     Asset, Attribution, Date, Details, Document, MimeType, Missing, MissingKind, Reservation, Section,
 };
@@ -123,149 +121,99 @@ fn store_assets<'a>(
     document_id: i64,
     assets: impl Iterator<Item = &'a Asset>,
 ) -> Result<()> {
+    let mut insert = transaction
+        .prepare("INSERT OR IGNORE INTO assets (document_id, path, mime_type, data) VALUES (?1, ?2, ?3, ?4)")
+        .stored()?;
     for asset in assets {
-        transaction
-            .execute(
-                "INSERT OR IGNORE INTO assets (document_id, path, mime_type, data) VALUES (?1, ?2, ?3, ?4)",
-                params![document_id, asset.path, asset.mime_type.to_str(), asset.data],
-            )
+        insert
+            .execute(params![document_id, asset.path, asset.mime_type.to_str(), asset.data])
             .stored()?;
     }
     Ok(())
 }
 
-fn store_missing(transaction: &rusqlite::Transaction, document_id: i64, missing: &[Missing]) -> Result<()> {
-    transaction
-        .execute(
-            "UPDATE documents SET missing = ?1 WHERE id = ?2",
-            params![serde_json::to_string(missing).stored()?, document_id],
-        )
-        .stored()?;
-    Ok(())
-}
-
-fn store_content(transaction: &rusqlite::Transaction, document_id: i64, document: &Document) -> Result<()> {
-    transaction
-        .execute("DELETE FROM assets WHERE document_id = ?1", [document_id])
-        .stored()?;
-    transaction
-        .execute("DELETE FROM sections WHERE document_id = ?1", [document_id])
-        .stored()?;
-    store_missing(transaction, document_id, &document.missing)?;
-    transaction
-        .execute(
-            "UPDATE documents SET reserved = ?1 WHERE id = ?2",
-            params![serde_json::to_string(&document.reserved).stored()?, document_id],
-        )
-        .stored()?;
-    fn add_sections(
-        transaction: &rusqlite::Transaction,
-        document_id: i64,
-        parent_id: Option<i64>,
-        sections: &[Section],
-        display_order: &mut u32,
-    ) -> Result<()> {
-        for section in sections {
-            *display_order += 1;
-            transaction
-                .execute(
-                    "INSERT INTO sections (document_id, parent_id, display_order, title, attribution, blocks)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![
-                        document_id,
-                        parent_id,
-                        *display_order,
-                        section.title,
-                        serde_json::to_string(&section.attribution).stored()?,
-                        serde_json::to_string(&section.blocks).stored()?
-                    ],
-                )
-                .stored()?;
-            let section_id = transaction.last_insert_rowid();
-            search::index(transaction, section_id, section)?;
-            add_sections(
-                transaction,
-                document_id,
-                Some(section_id),
-                &section.sections,
-                display_order,
-            )?;
-        }
-        Ok(())
-    }
-
-    add_sections(transaction, document_id, None, &document.sections, &mut 0)?;
-    store_assets(transaction, document_id, document.assets.iter())
-}
-
-#[derive(PartialEq)]
-struct SectionRow {
-    title: String,
-    attribution: String,
-    blocks: String,
-    sections: usize,
-}
-
-impl SectionRow {
-    fn of(section: &Section) -> Result<SectionRow> {
-        Ok(SectionRow {
-            title: section.title.clone(),
-            attribution: serde_json::to_string(&section.attribution).stored()?,
-            blocks: serde_json::to_string(&section.blocks).stored()?,
-            sections: section.sections.len(),
-        })
-    }
-}
-
-fn store_changes(
-    transaction: &rusqlite::Transaction,
-    document_id: i64,
-    document: &Document,
-    stored: &[SectionRow],
-    had: &HashSet<String>,
+// The visitor returns the row ID to use as the parent of each child.
+fn visit_sections<'a>(
+    sections: &'a [Section],
+    parent: Option<i64>,
+    order: &mut u32,
+    visit: &mut impl FnMut(Option<i64>, u32, &'a Section) -> Result<i64>,
 ) -> Result<()> {
-    let other_sections = || Error::new(format!("The read changed which sections document {} has", document_id));
-    let sections = sections_in_order(document);
-    if sections.len() != stored.len() {
-        return Err(other_sections());
+    for section in sections {
+        *order = order
+            .checked_add(1)
+            .ok_or_else(|| Error::new("Too many sections for 32-bit section numbers"))?;
+        let id = visit(parent, *order, section)?;
+        visit_sections(&section.sections, Some(id), order, visit)?;
     }
-    for (place, (section, was)) in sections.into_iter().zip(stored).enumerate() {
-        let row = SectionRow::of(section)?;
-        if row.sections != was.sections {
-            return Err(other_sections());
-        }
-        if row == *was {
-            continue;
-        }
-        let changed = transaction
-            .execute(
-                "UPDATE sections SET title = ?1, attribution = ?2, blocks = ?3
-             WHERE document_id = ?4 AND display_order = ?5",
-                params![row.title, row.attribution, row.blocks, document_id, place as i64 + 1],
-            )
+    Ok(())
+}
+
+fn insert_sections(transaction: &rusqlite::Transaction, id: i64, sections: &[Section]) -> Result<()> {
+    let mut insert = transaction
+        .prepare(
+            "INSERT INTO sections (document_id, parent_id, display_order, title, attribution, blocks)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .stored()?;
+    visit_sections(sections, None, &mut 0, &mut |parent, order, section| {
+        insert
+            .execute(params![
+                id,
+                parent,
+                order,
+                section.title,
+                serde_json::to_string(&section.attribution).stored()?,
+                serde_json::to_string(&section.blocks).stored()?
+            ])
             .stored()?;
-        if changed != 1 {
-            return Err(Error::new(format!(
-                "Document {} has no section {}",
-                document_id,
-                place + 1
-            )));
+        let row_id = transaction.last_insert_rowid();
+        search::index(transaction, row_id, section)?;
+        Ok(row_id)
+    })
+}
+
+fn text<'a>(row: &'a Row<'_>, index: usize) -> Result<&'a str> {
+    row.get_ref(index).stored()?.as_str().stored()
+}
+
+fn update_sections(transaction: &rusqlite::Transaction, id: i64, sections: &[Section]) -> Result<()> {
+    let mismatch = || Error::new(format!("The read changed which sections document {id} has"));
+    let mut statement = transaction
+        .prepare(
+            "SELECT id, parent_id, display_order, title, attribution, blocks
+             FROM sections WHERE document_id = ?1 ORDER BY display_order",
+        )
+        .stored()?;
+    let mut rows = statement.query([id]).stored()?;
+    // Finish the scan before writing to sections. Only retain changed content.
+    let mut updates = vec![];
+    visit_sections(sections, None, &mut 0, &mut |parent, order, section| {
+        let row = rows.next().stored()?.ok_or_else(mismatch)?;
+        if row.get::<_, Option<i64>>(1).stored()? != parent || row.get::<_, u32>(2).stored()? != order {
+            return Err(mismatch());
         }
-        let section_id: i64 = transaction
-            .query_row(
-                "SELECT id FROM sections WHERE document_id = ?1 AND display_order = ?2",
-                params![document_id, place as i64 + 1],
-                |row| row.get(0),
-            )
-            .stored()?;
-        search::index(transaction, section_id, section)?;
+        let row_id = row.get(0).stored()?;
+        let attribution = serde_json::to_string(&section.attribution).stored()?;
+        let blocks = serde_json::to_string(&section.blocks).stored()?;
+        if text(row, 3)? != section.title || text(row, 4)? != attribution || text(row, 5)? != blocks {
+            updates.push((row_id, section, attribution, blocks));
+        }
+        Ok(row_id)
+    })?;
+    if rows.next().stored()?.is_some() {
+        return Err(mismatch());
     }
-    store_assets(
-        transaction,
-        document_id,
-        document.assets.iter().filter(|asset| !had.contains(&asset.path)),
-    )?;
-    store_missing(transaction, document_id, &document.missing)
+    let mut update = transaction
+        .prepare("UPDATE sections SET title = ?1, attribution = ?2, blocks = ?3 WHERE id = ?4")
+        .stored()?;
+    for (row_id, section, attribution, blocks) in updates {
+        update
+            .execute(params![section.title, attribution, blocks, row_id])
+            .stored()?;
+        search::index(transaction, row_id, section)?;
+    }
+    Ok(())
 }
 
 fn nest<T>(rows: Vec<(i64, Option<i64>, T)>, children: impl Fn(&mut T) -> &mut Vec<T>) -> Result<Vec<T>> {
@@ -288,22 +236,19 @@ fn nest<T>(rows: Vec<(i64, Option<i64>, T)>, children: impl Fn(&mut T) -> &mut V
     Ok(top)
 }
 
-fn given_or_proposed(given: &Details, proposed: &Details) -> Details {
-    let or = |given: &String, proposed: &String| if given.is_empty() { proposed } else { given }.clone();
-    Details {
-        title: or(&given.title, &proposed.title),
-        author: or(&given.author, &proposed.author),
-        publisher: or(&given.publisher, &proposed.publisher),
-        description: or(&given.description, &proposed.description),
-        lang_code: or(&given.lang_code, &proposed.lang_code),
+fn given_or_proposed<'a>(given: &'a str, proposed: &'a str) -> &'a str {
+    if given.is_empty() {
+        proposed
+    } else {
+        given
     }
 }
 
 fn asset_of(row: &Row) -> Result<Asset> {
-    let mime_type: String = row.get(1).stored()?;
+    let mime_type = text(row, 1)?;
     Ok(Asset {
         path: row.get(0).stored()?,
-        mime_type: MimeType::named(&mime_type)
+        mime_type: MimeType::named(mime_type)
             .ok_or_else(|| Error::new(format!("Unknown asset MIME type in library: {}", mime_type)))?,
         data: row.get(2).stored()?,
     })
@@ -312,8 +257,8 @@ fn asset_of(row: &Row) -> Result<Asset> {
 fn section_of(row: &Row, first: usize) -> Result<Section> {
     let mut section = Section {
         title: row.get(first).stored()?,
-        attribution: serde_json::from_str(&row.get::<_, String>(first + 1).stored()?).stored()?,
-        blocks: serde_json::from_str(&row.get::<_, String>(first + 2).stored()?).stored()?,
+        attribution: serde_json::from_str(text(row, first + 1)?).stored()?,
+        blocks: serde_json::from_str(text(row, first + 2)?).stored()?,
         sections: vec![],
     };
     // Older imports may still contain links to anchors removed during extraction.
@@ -405,7 +350,6 @@ impl Library {
     }
 
     pub fn store(&mut self, document: &Document, into: FetchInto, description: &str) -> Result<i64> {
-        rknit_api::contract::section_count(document)?;
         if has_no_page(document) {
             let why = document
                 .missing
@@ -415,54 +359,57 @@ impl Library {
                 .unwrap_or_default();
             return Err(Error::new(format!("None of the pages could be read{}", why)));
         }
-        match into {
-            FetchInto::NewDocument(details) => {
-                self.add_document(&given_or_proposed(details, &document.details), description, document)
+        let transaction = self.connection.transaction().stored()?;
+        let id = match into {
+            FetchInto::NewDocument(given) => {
+                let proposed = &document.details;
+                transaction
+                    .execute(
+                        "INSERT INTO documents (title, author, publisher, description, lang_code, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, unixepoch())",
+                        params![
+                            given_or_proposed(&given.title, &proposed.title),
+                            given_or_proposed(&given.author, &proposed.author),
+                            given_or_proposed(&given.publisher, &proposed.publisher),
+                            given_or_proposed(&given.description, &proposed.description),
+                            given_or_proposed(&given.lang_code, &proposed.lang_code),
+                        ],
+                    )
+                    .stored()?;
+                transaction.last_insert_rowid()
             }
-            FetchInto::Replacing(id) => self.replace_document(id, description, document).map(|_| id),
-        }
-    }
-
-    pub fn search(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>> {
-        search::search(&self.connection, query, limit)
-    }
-
-    fn add_document(&mut self, details: &Details, description: &str, document: &Document) -> Result<i64> {
-        let transaction = self.connection.transaction().stored()?;
-        transaction
-            .execute(
-                "INSERT INTO documents (title, author, publisher, description, lang_code, created_at, source)
-             VALUES (?1, ?2, ?3, ?4, ?5, unixepoch(), ?6)",
-                params![
-                    details.title,
-                    details.author,
-                    details.publisher,
-                    details.description,
-                    details.lang_code,
-                    description
-                ],
-            )
-            .stored()?;
-        let document_id = transaction.last_insert_rowid();
-        store_content(&transaction, document_id, document)?;
-        transaction.commit().stored()?;
-        Ok(document_id)
-    }
-
-    fn replace_document(&mut self, id: i64, description: &str, document: &Document) -> Result<()> {
-        let transaction = self.connection.transaction().stored()?;
+            FetchInto::Replacing(id) => {
+                transaction
+                    .execute("DELETE FROM assets WHERE document_id = ?1", [id])
+                    .stored()?;
+                transaction
+                    .execute("DELETE FROM sections WHERE document_id = ?1", [id])
+                    .stored()?;
+                id
+            }
+        };
         let changed = transaction
             .execute(
-                "UPDATE documents SET source = ?1 WHERE id = ?2",
-                params![description, id],
+                "UPDATE documents SET source = ?1, missing = ?2, reserved = ?3 WHERE id = ?4",
+                params![
+                    description,
+                    serde_json::to_string(&document.missing).stored()?,
+                    serde_json::to_string(&document.reserved).stored()?,
+                    id
+                ],
             )
             .stored()?;
         if changed == 0 {
             return Err(no_document(id));
         }
-        store_content(&transaction, id, document)?;
+        insert_sections(&transaction, id, &document.sections)?;
+        store_assets(&transaction, id, document.assets.iter())?;
         transaction.commit().stored()?;
-        Ok(())
+        Ok(id)
+    }
+
+    pub fn search(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>> {
+        search::search(&self.connection, query, limit)
     }
 
     pub fn read_missing(
@@ -508,25 +455,8 @@ impl Library {
                 "The book changed during the download. Retry with the latest version.",
             ));
         }
-        // Compare the persisted fields directly. Retrying an image-heavy book
-        // should not load every existing image again while holding the write lock.
-        let stored = transaction
-            .prepare(
-                "SELECT title, attribution, blocks, (SELECT count(*) FROM sections child WHERE child.parent_id = s.id)
-                 FROM sections s WHERE document_id = ?1 ORDER BY display_order",
-            )
-            .stored()?
-            .query_map([id], |row| {
-                Ok(SectionRow {
-                    title: row.get(0)?,
-                    attribution: row.get(1)?,
-                    blocks: row.get(2)?,
-                    sections: row.get::<_, u32>(3)? as usize,
-                })
-            })
-            .stored()?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .stored()?;
+        update_sections(&transaction, id, &document.sections)?;
+        // Skip existing assets without reading or binding their blobs.
         let had = transaction
             .prepare("SELECT path FROM assets WHERE document_id = ?1")
             .stored()?
@@ -534,9 +464,18 @@ impl Library {
             .stored()?
             .collect::<rusqlite::Result<HashSet<String>>>()
             .stored()?;
-        store_changes(&transaction, id, document, &stored, &had)?;
-        transaction.commit().stored()?;
-        Ok(())
+        store_assets(
+            &transaction,
+            id,
+            document.assets.iter().filter(|asset| !had.contains(&asset.path)),
+        )?;
+        transaction
+            .execute(
+                "UPDATE documents SET missing = ?1 WHERE id = ?2",
+                params![serde_json::to_string(&document.missing).stored()?, id],
+            )
+            .stored()?;
+        transaction.commit().stored()
     }
 
     pub fn documents(&self) -> Result<Vec<DocumentSummary>> {
@@ -548,48 +487,38 @@ impl Library {
     }
 
     fn summaries(&self, only: Option<i64>) -> Result<Vec<DocumentSummary>> {
+        let selection = match only {
+            Some(_) => "WHERE d.id = ?1",
+            None => "ORDER BY d.created_at DESC, d.id DESC",
+        };
         let mut statement = self
             .connection
-            .prepare(
+            .prepare(&format!(
                 "SELECT d.id, d.title, d.author, d.publisher, d.description, d.lang_code, d.created_at,
                     (SELECT COUNT(*) FROM sections s WHERE s.document_id = d.id), d.source, d.missing, d.reserved
-             FROM documents d WHERE ?1 IS NULL OR d.id = ?1 ORDER BY d.created_at DESC, d.id DESC",
-            )
+             FROM documents d {selection}"
+            ))
             .stored()?;
-        let documents = statement
-            .query_map([only], |row| {
-                let missing: String = row.get(9)?;
-                let reserved: String = row.get(10)?;
-                let summary = DocumentSummary {
-                    id: row.get(0)?,
-                    details: Details {
-                        title: row.get(1)?,
-                        author: row.get(2)?,
-                        publisher: row.get(3)?,
-                        description: row.get(4)?,
-                        lang_code: row.get(5)?,
-                    },
-                    created_at: row.get(6)?,
-                    section_count: row.get(7)?,
-                    source: row.get(8)?,
-                    missing: vec![],
-                    reserved: vec![],
-                };
-                Ok((summary, missing, reserved))
-            })
-            .stored()?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .stored()?;
-        documents
-            .into_iter()
-            .map(|(summary, missing, reserved)| {
-                Ok(DocumentSummary {
-                    missing: serde_json::from_str(&missing).stored()?,
-                    reserved: serde_json::from_str(&reserved).stored()?,
-                    ..summary
-                })
-            })
-            .collect()
+        let mut rows = statement.query(rusqlite::params_from_iter(only)).stored()?;
+        let mut documents = vec![];
+        while let Some(row) = rows.next().stored()? {
+            documents.push(DocumentSummary {
+                id: row.get(0).stored()?,
+                details: Details {
+                    title: row.get(1).stored()?,
+                    author: row.get(2).stored()?,
+                    publisher: row.get(3).stored()?,
+                    description: row.get(4).stored()?,
+                    lang_code: row.get(5).stored()?,
+                },
+                created_at: row.get(6).stored()?,
+                section_count: row.get(7).stored()?,
+                source: row.get(8).stored()?,
+                missing: serde_json::from_str(text(row, 9)?).stored()?,
+                reserved: serde_json::from_str(text(row, 10)?).stored()?,
+            });
+        }
+        Ok(documents)
     }
 
     fn sections<T>(
@@ -620,7 +549,7 @@ impl Library {
             id,
             "display_order, title, attribution",
             |row| {
-                let attribution: Attribution = serde_json::from_str(&row.get::<_, String>(4).stored()?).stored()?;
+                let attribution: Attribution = serde_json::from_str(text(row, 4)?).stored()?;
                 Ok(OutlineSection {
                     title: row.get(3).stored()?,
                     source_url: attribution.source,
@@ -1003,6 +932,48 @@ mod tests {
         assert_eq!(outline.sections[0].sections.last().unwrap().display_order, 65_536);
         assert_eq!(outline.sections[1].display_order, 65_537);
         assert_eq!(library.search("second", 10).unwrap()[0].display_order, 65_537);
+    }
+
+    #[test]
+    fn an_older_library_opens_twice_recovers_and_remains_searchable_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("existing.sqlite");
+        let path = path.to_str().unwrap();
+        Connection::open(path)
+            .unwrap()
+            .execute_batch(include_str!("../tests/fixtures/before-revisions.sql"))
+            .unwrap();
+
+        let mut library = Library::open(path).unwrap();
+        assert_eq!(library.summary(7).unwrap().missing.len(), 1);
+        assert_eq!(library.search("Original", 10).unwrap()[0].display_order, 1);
+        let progress: Arc<dyn ProgressTracker> = Arc::new(NullTracker);
+        assert!(library.read_missing(7, &two_chapters(), &progress).unwrap().is_empty());
+        drop(library);
+
+        for library in [Library::open(path).unwrap(), Library::open_mcp(path).unwrap()] {
+            assert!(library.summary(7).unwrap().missing.is_empty());
+            assert_eq!(plain_text(&library.section(7, 1).unwrap().blocks), "Original text.");
+            assert_eq!(plain_text(&library.section(7, 2).unwrap().blocks), "Now here.");
+            assert_eq!(library.search("here", 10).unwrap()[0].display_order, 2);
+            assert!(library.asset(7, "images/now-here.png").unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn a_retry_rejects_a_changed_tree_before_writing_earlier_sections() {
+        let mut library = Library::open(":memory:").unwrap();
+        let id = library
+            .store(&two_chapters().0, FetchInto::NewDocument(&Details::default()), "source")
+            .unwrap();
+        let (original, revision) = library.document_for_retry(id).unwrap();
+        let mut retry = original.clone();
+        retry.sections[0].title = "Revised".into();
+        let child = retry.sections[0].sections.remove(0);
+        retry.sections.insert(1, child);
+        assert!(library.store_missing_read(id, &retry, &revision).is_err());
+        assert_eq!(library.document_for_retry(id).unwrap(), (original, revision));
+        assert!(library.search("Revised", 1).unwrap().is_empty());
     }
 
     #[test]

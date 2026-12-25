@@ -4,6 +4,13 @@ use std::sync::Mutex;
 struct TwoPages;
 
 impl PageLoader for TwoPages {
+    fn page_response(&self, url: String) -> Answer<PageResponse> {
+        Ok(PageResponse {
+            text: self.page(url.clone())?,
+            url,
+        })
+    }
+
     fn page(&self, url: String) -> Answer<String> {
         let prose = "This sentence is here so the page has enough text to be read as an article. ".repeat(8);
         Ok(match url.as_str() {
@@ -314,6 +321,13 @@ struct SometimesDown {
 }
 
 impl PageLoader for SometimesDown {
+    fn page_response(&self, url: String) -> Answer<PageResponse> {
+        Ok(PageResponse {
+            text: self.page(url.clone())?,
+            url,
+        })
+    }
+
     fn page(&self, url: String) -> Answer<String> {
         if url.ends_with("/two") && self.down.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(ReadKnitError::Failed {
@@ -592,4 +606,64 @@ fn pkb_cloud_docs_and_grouped_bundle_exports_work_through_ffi() {
     assert!(names.contains("pkb/Two Pages.roam.json"));
     assert!(names.contains("cloud-docs/Two Pages.notion.zip"));
     assert!(names.contains("cloud-docs/Two Pages.html"));
+}
+
+#[test]
+fn redirected_pages_resolve_links_and_images_and_http_failures_keep_retry_delays() {
+    struct Redirect;
+    impl PageLoader for Redirect {
+        fn page(&self, url: String) -> Answer<String> {
+            Ok(self.page_response(url)?.text)
+        }
+        fn page_response(&self, url: String) -> Answer<PageResponse> {
+            if url.ends_with("/robots.txt") || url.ends_with("/tdmrep.json") {
+                return Ok(PageResponse {
+                    text: String::new(),
+                    url,
+                });
+            }
+            assert_eq!(url, "https://site.example/old");
+            Ok(PageResponse {
+                text: include_str!("../../../fixtures/redirected.html").into(),
+                url: "https://site.example/guide/index.html".into(),
+            })
+        }
+        fn file(&self, url: String) -> Answer<Vec<u8>> {
+            if url == "https://site.example/guide/images/bird.png" {
+                return Ok(b"\x89PNG\r\n\x1a\nbird".to_vec());
+            }
+            Err(ReadKnitError::Http {
+                reason: url,
+                status: 404,
+                retry_after: None,
+            })
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::new(folder.path().join("saved.sqlite").to_str().unwrap().into());
+    let address = "https://site.example/old";
+    let id = library
+        .fetch(
+            request(vec![url(address, "Guide")], None, "null"),
+            Some(Arc::new(Redirect)),
+            Arc::new(Recorder::default()),
+        )
+        .unwrap();
+    let doc = library.open().unwrap().document(id).unwrap();
+    assert_eq!(doc.sections[0].attribution.source, address);
+    assert_eq!(doc.assets.len(), 1);
+    let mut links = Vec::new();
+    contract::visit_inlines(&doc.sections[0].blocks, &mut |inline| {
+        if let rknit_api::ir::Inline::Link { href, .. } = inline {
+            links.push(href.clone());
+        }
+    });
+    assert!(links.contains(&"https://site.example/guide/notes.html".into()));
+    let error = Error::from(ReadKnitError::Http {
+        reason: "slow down".into(),
+        status: 429,
+        retry_after: Some("120".into()),
+    });
+    assert_eq!(error.retry_after, Some(std::time::Duration::from_secs(120)));
+    assert!(error.refused && error.is_transient());
 }
