@@ -4,6 +4,7 @@ pub use content::{code_span, escape_line_start, escape_text, fence, link_destina
 
 use rknit_api::contract::{
     missing_page, published, sections_in_order, slug, source_host, visit_inlines, Links, Rendering, Result,
+    SECTION_NUMBERS,
 };
 use rknit_api::ir::{Document, Inline, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
@@ -15,7 +16,7 @@ fn link(text: &str, destination: &str) -> String {
     format!("[{}]({})", escape_text(text), link_destination(destination))
 }
 
-fn section_label(section: &Section, order: usize) -> String {
+fn section_label(section: &Section, order: u32) -> String {
     if section.title.trim().is_empty() {
         format!("Section {}", order)
     } else {
@@ -104,8 +105,8 @@ pub fn section_files(document: &Document) -> Vec<String> {
     let digits = sections.len().to_string().len().max(2);
     sections
         .iter()
-        .zip(1..)
-        .map(|(section, order): (&&Section, u16)| {
+        .zip(SECTION_NUMBERS)
+        .map(|(section, order)| {
             format!(
                 "{:0digits$}-{}.md",
                 order,
@@ -140,7 +141,7 @@ impl RendererPlugin for MarkdownFolder {
         let files = section_files(document);
         let labels: Vec<String> = sections
             .iter()
-            .zip(1..)
+            .zip(SECTION_NUMBERS)
             .map(|(section, order)| section_label(section, order))
             .collect();
         let links = Links::new(document, |order, _| files[order as usize - 1].clone());

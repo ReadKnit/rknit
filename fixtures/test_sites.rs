@@ -106,9 +106,9 @@ impl ProgressTracker for SavedPagesAlone {
         }
     }
 
-    fn will_download_pages(&self, _count: u16) {}
+    fn will_download_pages(&self, _count: u32) {}
 
-    fn will_download_images(&self, _count: u16) {}
+    fn will_download_images(&self, _count: u32) {}
 }
 
 pub fn assert_valid_epub(epub_path: &Path) {

@@ -2,7 +2,7 @@ use crate::markdown::{escape_text, link_destination, Markdown};
 use crate::pkb::obsidian::safe_note_title;
 use rknit_api::contract::{
     missing_page, published, safe_export_stem, sections_in_order, source_host, visit_inlines_mut, Links, Output,
-    Rendering, Result, Target, ZipArchive,
+    Rendering, Result, Target, ZipArchive, SECTION_NUMBERS,
 };
 use rknit_api::ir::{Block, Document, ImageSource, Inline, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
@@ -43,12 +43,12 @@ fn assign_notion_paths(
     sections: &[Section],
     parent_dir: &str,
     digits: usize,
-    order: &mut u16,
-    out: &mut HashMap<u16, String>,
+    order: &mut u32,
+    out: &mut HashMap<u32, String>,
 ) {
     for section in sections {
-        let cur = *order;
         *order += 1;
+        let cur = *order;
         let stem = format!(
             "{:0digits$} {}",
             cur,
@@ -135,8 +135,8 @@ impl RendererPlugin for NotionZip {
         let sections = sections_in_order(document);
         let digits = sections.len().to_string().len().max(2);
 
-        let mut paths_by_order: HashMap<u16, String> = HashMap::new();
-        let mut order_counter = 1u16;
+        let mut paths_by_order: HashMap<u32, String> = HashMap::new();
+        let mut order_counter = 0u32;
         assign_notion_paths(
             &document.sections,
             &book_folder,
@@ -145,7 +145,7 @@ impl RendererPlugin for NotionZip {
             &mut paths_by_order,
         );
 
-        let file_of = |order: u16, _: &Section| {
+        let file_of = |order: u32, _: &Section| {
             paths_by_order
                 .get(&order)
                 .cloned()
@@ -176,13 +176,13 @@ impl RendererPlugin for NotionZip {
         fn write_root_toc(
             sections: &[Section],
             depth: usize,
-            order: &mut u16,
-            paths: &HashMap<u16, String>,
+            order: &mut u32,
+            paths: &HashMap<u32, String>,
             out: &mut String,
         ) {
             for section in sections {
-                let cur = *order;
                 *order += 1;
+                let cur = *order;
                 let path = paths.get(&cur).map(String::as_str).unwrap_or_default();
                 let label = if section.title.trim().is_empty() {
                     format!("Section {}", cur)
@@ -198,12 +198,12 @@ impl RendererPlugin for NotionZip {
                 write_root_toc(&section.sections, depth + 1, order, paths, out);
             }
         }
-        let mut toc_order = 1u16;
+        let mut toc_order = 0u32;
         write_root_toc(&document.sections, 0, &mut toc_order, &paths_by_order, &mut root_md);
         archive.write(&root_md_path, root_md.as_bytes())?;
 
         let mut csv = String::from("Order,Title,Author,Published,Source,Page\n");
-        for (section, order) in sections.iter().zip(1u16..) {
+        for (section, order) in sections.iter().zip(SECTION_NUMBERS) {
             let file_path = file_of(order, section);
             let title = if section.title.trim().is_empty() {
                 format!("Section {}", order)

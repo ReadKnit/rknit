@@ -17,7 +17,7 @@ END;
 pub struct SearchHit {
     pub document_id: i64,
     pub document_title: String,
-    pub display_order: u16,
+    pub display_order: u32,
     pub title: String,
     pub excerpt: Vec<ExcerptPart>,
 }

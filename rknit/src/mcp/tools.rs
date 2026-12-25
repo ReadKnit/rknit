@@ -18,7 +18,7 @@ pub struct SectionOfBook {
     #[schemars(description = "Book ID.")]
     pub id: i64,
     #[schemars(description = "1-based section index (`display_order`) from `get_document`.")]
-    pub section: u16,
+    pub section: u32,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

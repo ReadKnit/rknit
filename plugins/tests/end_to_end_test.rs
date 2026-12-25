@@ -102,8 +102,10 @@ fn content_markdown(section: &Section) -> String {
     .blocks(&section.blocks)
 }
 
-fn in_order(book: &Document) -> Vec<(u16, &Section)> {
-    (1..).zip(sections_in_order(book)).collect()
+fn in_order(book: &Document) -> Vec<(u32, &Section)> {
+    rknit_api::contract::SECTION_NUMBERS
+        .zip(sections_in_order(book))
+        .collect()
 }
 
 fn without_whitespace(text: &str) -> String {
@@ -170,8 +172,8 @@ fn text_without_title_heading(content: &kuchikikiki::NodeRef, chapter: &Section)
 }
 
 struct SectionLink {
-    from: u16,
-    to: u16,
+    from: u32,
+    to: u32,
     section_text: String,
 }
 
@@ -493,7 +495,7 @@ fn markdown_export_is_linked_end_to_end() {
 
         let mut links_between_chapters = 0;
         let mut images = 0;
-        let mut landed: BTreeSet<(u16, u16, String)> = BTreeSet::new();
+        let mut landed: BTreeSet<(u32, u32, String)> = BTreeSet::new();
         for (file, (order, chapter)) in files.iter().zip(&chapters) {
             for destination in markdown_destinations(read(file).as_str()) {
                 if destination.contains("://") || destination.starts_with("mailto:") {
@@ -538,7 +540,7 @@ fn markdown_export_is_linked_end_to_end() {
             }
         }
 
-        let expected: BTreeSet<(u16, u16, String)> = section_links(site, book)
+        let expected: BTreeSet<(u32, u32, String)> = section_links(site, book)
             .into_iter()
             .map(|link| (link.from, link.to, link.section_text))
             .collect();
@@ -580,7 +582,7 @@ fn epub_export_is_linked_end_to_end() {
         let opf = std::io::read_to_string(epub.by_name("content.opf").unwrap()).unwrap();
 
         let mut links_between_chapters = 0;
-        let mut landed: BTreeSet<(u16, u16, String)> = BTreeSet::new();
+        let mut landed: BTreeSet<(u32, u32, String)> = BTreeSet::new();
         for (order, _) in &chapters {
             let name = chapter_files[*order as usize - 1].clone();
             let xhtml = std::io::read_to_string(epub.by_name(name.as_str()).unwrap()).unwrap();
@@ -624,7 +626,7 @@ fn epub_export_is_linked_end_to_end() {
             }
         }
 
-        let expected: BTreeSet<(u16, u16, String)> = section_links(site, book)
+        let expected: BTreeSet<(u32, u32, String)> = section_links(site, book)
             .into_iter()
             .map(|link| (link.from, link.to, link.section_text))
             .collect();

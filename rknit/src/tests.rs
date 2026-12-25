@@ -307,7 +307,7 @@ fn search_lists_the_sections_that_say_every_word_with_their_book_and_number_and_
     let shelf = Shelf::new();
     let id = shelf.fetch_the_book(&["--title", "The Tally Handbook"]);
     let library = shelf.library();
-    let titled = |section: u16| {
+    let titled = |section: u32| {
         format!(
             "{:>4} {:>4}  The Tally Handbook: {}",
             id,

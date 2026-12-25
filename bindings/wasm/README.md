@@ -13,6 +13,8 @@ WebAssembly bindings for the ReadKnit engine (`wasm-bindgen`), published as the 
 
 For on-demand reading, use `library.outline(id)` for navigation and `library.section(id, displayOrder)` for a single section. Display order starts at 1 and includes nested sections. Each returned section has an empty `sections` array. For a bundled image, `library.asset(id, path)` returns the asset with `Uint8Array` data or `null` if the path is absent.
 
+For a retry across workers, pass the result of `library.document(id)` to `readMissingOf`, then pass the returned document to `library.storeMissingRead(id, document)`. Keep its opaque `revision` field intact. If another fetch or retry changed the content, start over with a fresh document. Metadata edits alone leave a retry valid.
+
 Every call except `Library.open` blocks synchronously and should run inside a dedicated web worker in a cross-origin isolated context (`SharedArrayBuffer`).
 
 `discoverPages` takes the same arguments as `discoverToc` and returns a single chapter tree with duplicate addresses removed. Save `toc: "merged"` to repeat that discovery with `pagesAgain` or `pagesUnasked`. Supply the selected discovered addresses in `toc_pages` to detect a scan that loses every selected chapter.

@@ -1,0 +1,8 @@
+[
+  { "text": "🙂", "max_tokens": 1, "fits": false },
+  { "text": "🙂", "max_tokens": 4, "fits": true },
+  { "text": "a🙂b", "max_tokens": 3, "fits": false },
+  { "text": "a🙂b", "max_tokens": 4, "fits": true },
+  { "text": "é", "max_tokens": 1, "fits": false },
+  { "text": "é", "max_tokens": 2, "fits": true }
+]

@@ -1,5 +1,7 @@
 use crate::markdown::{code_span, escape_line_start, escape_text, fence, link_destination};
-use rknit_api::contract::{inlines_text, missing_page, sections_in_order, visit_inlines, Links, Rendering, Result};
+use rknit_api::contract::{
+    inlines_text, missing_page, sections_in_order, visit_inlines, Links, Rendering, Result, SECTION_NUMBERS,
+};
 use rknit_api::ir::{
     Attribution, Block, BlockKind, Cell, Definition, Document, ImageSource, Inline, Missing, Section, Style,
 };
@@ -512,7 +514,7 @@ impl ObsidianVault {
     fn frontmatter(
         title: &str,
         book_title: &str,
-        order: Option<u16>,
+        order: Option<u32>,
         credits: &Attribution,
         extra_tag: Option<&str>,
     ) -> String {
@@ -606,15 +608,15 @@ impl RendererPlugin for ObsidianVault {
     ) -> Result<Rendering> {
         let sections = sections_in_order(document);
         let digits = sections.len().to_string().len().max(2);
-        let stem_of = |order: u16, section: &Section| {
+        let stem_of = |order: u32, section: &Section| {
             let clean = safe_note_title(&section.title, "Chapter");
             format!("{:0digits$} {}", order, clean, digits = digits)
         };
-        let file_of = |order: u16, section: &Section| format!("{}.md", stem_of(order, section));
+        let file_of = |order: u32, section: &Section| format!("{}.md", stem_of(order, section));
 
         let stems: Vec<String> = sections
             .iter()
-            .zip(1u16..)
+            .zip(SECTION_NUMBERS)
             .map(|(s, order)| stem_of(order, s))
             .collect();
         let files: Vec<String> = stems.iter().map(|stem| format!("{}.md", stem)).collect();
@@ -659,7 +661,7 @@ impl RendererPlugin for ObsidianVault {
         let book_title = document.details.title.trim();
 
         for (idx, (section, file)) in sections.iter().zip(&files).enumerate() {
-            let order = (idx + 1) as u16;
+            let order = (idx + 1) as u32;
             let title = if section.title.trim().is_empty() {
                 stems[idx].as_str()
             } else {

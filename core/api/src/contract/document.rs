@@ -1,5 +1,17 @@
 use crate::ir::{Block, BlockKind, Definition, Document, Inline, Missing, MissingKind, Section};
 
+/// One-based section numbers in document order, including nested sections.
+pub const SECTION_NUMBERS: std::ops::RangeInclusive<u32> = 1..=u32::MAX;
+
+/// Check that every section has a number without allocating a flattened copy.
+pub fn section_count(document: &Document) -> super::Result<u32> {
+    fn count(sections: &[Section]) -> usize {
+        sections.len() + sections.iter().map(|section| count(&section.sections)).sum::<usize>()
+    }
+    u32::try_from(count(&document.sections))
+        .map_err(|_| super::Error::new("Too many sections for 32-bit section numbers"))
+}
+
 pub fn sections_in_order(document: &Document) -> Vec<&Section> {
     fn collect<'a>(sections: &'a [Section], out: &mut Vec<&'a Section>) {
         for section in sections {

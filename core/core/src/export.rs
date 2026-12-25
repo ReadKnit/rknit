@@ -1,4 +1,4 @@
-use rknit_api::contract::{safe_export_stem, Error, Memory, Output, Result, ZipArchive};
+use rknit_api::contract::{safe_export_stem, section_count, Error, Memory, Output, Result, ZipArchive};
 use rknit_api::ir::Document;
 use rknit_api::plugin::{CapabilitiesProvider, RendererPlugin};
 
@@ -39,6 +39,7 @@ pub fn export(
     plugin: &dyn RendererPlugin,
     capabilities: &dyn CapabilitiesProvider,
 ) -> Result<Exported> {
+    section_count(document)?;
     let (mut files, alone) = written(document, plugin, capabilities)?;
     if let Some(filename) = alone {
         let bytes = files.files.remove(&filename).unwrap_or_default();
@@ -57,6 +58,7 @@ pub fn export(
 
 pub fn export_together(document: &Document, plugins: &[Exporting], every: bool) -> Result<Exported> {
     let mut archive = ZipArchive::new();
+    section_count(document)?;
     for Exporting {
         plugin,
         capabilities,

@@ -8,7 +8,7 @@ use rknit_api::ir::{
 };
 use rusqlite::{params, Connection, Row};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,6 +25,16 @@ CREATE TABLE IF NOT EXISTS documents (
     missing     TEXT NOT NULL DEFAULT '[]',
     reserved    TEXT NOT NULL DEFAULT '[]'
 );
+-- Both replacements and retries write missing, even if the list is empty.
+-- A trigger also tracks writes by older clients sharing this library.
+CREATE TABLE IF NOT EXISTS content_revisions (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS content_changed AFTER UPDATE OF missing ON documents
+BEGIN
+    INSERT OR REPLACE INTO content_revisions VALUES (NEW.id, hex(randomblob(16)));
+END;
 CREATE TABLE IF NOT EXISTS sections (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     document_id   INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -62,7 +72,7 @@ pub struct DocumentSummary {
 pub struct OutlineSection {
     pub title: String,
     pub source_url: String,
-    pub display_order: u16,
+    pub display_order: u32,
     pub sections: Vec<OutlineSection>,
 }
 
@@ -153,9 +163,10 @@ fn store_content(transaction: &rusqlite::Transaction, document_id: i64, document
         document_id: i64,
         parent_id: Option<i64>,
         sections: &[Section],
-        display_order: &mut u16,
+        display_order: &mut u32,
     ) -> Result<()> {
         for section in sections {
+            *display_order += 1;
             transaction
                 .execute(
                     "INSERT INTO sections (document_id, parent_id, display_order, title, attribution, blocks)
@@ -170,7 +181,6 @@ fn store_content(transaction: &rusqlite::Transaction, document_id: i64, document
                     ],
                 )
                 .stored()?;
-            *display_order += 1;
             let section_id = transaction.last_insert_rowid();
             search::index(transaction, section_id, section)?;
             add_sections(
@@ -184,7 +194,7 @@ fn store_content(transaction: &rusqlite::Transaction, document_id: i64, document
         Ok(())
     }
 
-    add_sections(transaction, document_id, None, &document.sections, &mut 1)?;
+    add_sections(transaction, document_id, None, &document.sections, &mut 0)?;
     store_assets(transaction, document_id, document.assets.iter())
 }
 
@@ -260,19 +270,21 @@ fn store_changes(
 
 fn nest<T>(rows: Vec<(i64, Option<i64>, T)>, children: impl Fn(&mut T) -> &mut Vec<T>) -> Result<Vec<T>> {
     let mut top: Vec<T> = vec![];
-    let mut pending = rows;
-    while let Some((row_id, parent_id, item)) = pending.pop() {
+    let mut pending = HashMap::<i64, Vec<T>>::new();
+    for (row_id, parent_id, mut item) in rows.into_iter().rev() {
+        if let Some(mut nested) = pending.remove(&row_id) {
+            nested.reverse();
+            *children(&mut item) = nested;
+        }
         match parent_id {
-            None => top.insert(0, item),
-            Some(parent_id) => {
-                let parent = pending
-                    .iter_mut()
-                    .find(|(id, _, _)| *id == parent_id)
-                    .ok_or_else(|| Error::new(format!("Section {} has no parent", row_id)))?;
-                children(&mut parent.2).insert(0, item);
-            }
+            None => top.push(item),
+            Some(parent_id) => pending.entry(parent_id).or_default().push(item),
         }
     }
+    if let Some(id) = pending.keys().next() {
+        return Err(Error::new(format!("Missing parent section {}", id)));
+    }
+    top.reverse();
     Ok(top)
 }
 
@@ -393,6 +405,7 @@ impl Library {
     }
 
     pub fn store(&mut self, document: &Document, into: FetchInto, description: &str) -> Result<i64> {
+        rknit_api::contract::section_count(document)?;
         if has_no_page(document) {
             let why = document
                 .missing
@@ -458,25 +471,69 @@ impl Library {
         source: &dyn Source,
         progress: &Arc<dyn ProgressTracker>,
     ) -> Result<Vec<Missing>> {
-        let mut document = self.document(id)?;
+        let (mut document, revision) = self.document_for_retry(id)?;
         source.read_missing(&mut document, progress)?;
         if progress.is_cancelled() {
             return Err(Error::cancelled());
         }
-        self.store_missing_read(id, &document)?;
+        self.store_missing_read(id, &document, &revision)?;
         Ok(document.missing)
     }
 
-    pub fn store_missing_read(&mut self, id: i64, document: &Document) -> Result<()> {
+    fn revision(&self, id: i64) -> Result<String> {
+        // Existing books acquire a revision on the first content write after upgrade.
+        self.connection
+            .query_row(
+                "SELECT coalesce((SELECT revision FROM content_revisions WHERE document_id = ?1), 'legacy-' || ?1) FROM documents WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .stored()
+    }
+
+    pub fn document_for_retry(&self, id: i64) -> Result<(Document, String)> {
+        let snapshot = self.connection.unchecked_transaction().stored()?;
+        let document = self.document(id)?;
+        let revision = self.revision(id)?;
+        snapshot.commit().stored()?;
+        Ok((document, revision))
+    }
+
+    pub fn store_missing_read(&mut self, id: i64, document: &Document, revision: &str) -> Result<()> {
         let transaction =
             rusqlite::Transaction::new_unchecked(&self.connection, rusqlite::TransactionBehavior::Immediate)
                 .stored()?;
-        let before = self.document(id)?;
-        let stored = sections_in_order(&before)
-            .into_iter()
-            .map(SectionRow::of)
-            .collect::<Result<Vec<_>>>()?;
-        let had: HashSet<String> = before.assets.iter().map(|asset| asset.path.clone()).collect();
+        if self.revision(id)? != revision {
+            return Err(Error::new(
+                "The book changed during the download. Retry with the latest version.",
+            ));
+        }
+        // Compare the persisted fields directly. Retrying an image-heavy book
+        // should not load every existing image again while holding the write lock.
+        let stored = transaction
+            .prepare(
+                "SELECT title, attribution, blocks, (SELECT count(*) FROM sections child WHERE child.parent_id = s.id)
+                 FROM sections s WHERE document_id = ?1 ORDER BY display_order",
+            )
+            .stored()?
+            .query_map([id], |row| {
+                Ok(SectionRow {
+                    title: row.get(0)?,
+                    attribution: row.get(1)?,
+                    blocks: row.get(2)?,
+                    sections: row.get::<_, u32>(3)? as usize,
+                })
+            })
+            .stored()?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .stored()?;
+        let had = transaction
+            .prepare("SELECT path FROM assets WHERE document_id = ?1")
+            .stored()?
+            .query_map([id], |row| row.get(0))
+            .stored()?
+            .collect::<rusqlite::Result<HashSet<String>>>()
+            .stored()?;
         store_changes(&transaction, id, document, &stored, &had)?;
         transaction.commit().stored()?;
         Ok(())
@@ -580,7 +637,7 @@ impl Library {
         })
     }
 
-    pub fn section(&self, id: i64, display_order: u16) -> Result<Section> {
+    pub fn section(&self, id: i64, display_order: u32) -> Result<Section> {
         let mut statement = self
             .connection
             .prepare("SELECT title, attribution, blocks FROM sections WHERE document_id = ?1 AND display_order = ?2")
@@ -927,6 +984,48 @@ mod tests {
             library.section(id + 1, 1).unwrap_err().cause,
             format!("The library has no document {}", id + 1)
         );
+    }
+
+    #[test]
+    fn section_numbers_span_the_whole_book_past_16_bits() {
+        let mut library = Library::open(":memory:").unwrap();
+        let mut book = two_chapters().0;
+        book.sections[0].sections.resize(65_534, Section::default());
+        book.sections[0].sections.push(chapter("Last child", "Nested chapter."));
+        let id = library
+            .store(&book, FetchInto::NewDocument(&Details::default()), "source")
+            .unwrap();
+
+        assert_eq!(library.summary(id).unwrap().section_count, 65_537);
+        assert_eq!(library.section(id, 65_536).unwrap().title, "Last child");
+        assert_eq!(library.section(id, 65_537).unwrap().title, "Two");
+        let outline = library.outline(id).unwrap();
+        assert_eq!(outline.sections[0].sections.last().unwrap().display_order, 65_536);
+        assert_eq!(outline.sections[1].display_order, 65_537);
+        assert_eq!(library.search("second", 10).unwrap()[0].display_order, 65_537);
+    }
+
+    #[test]
+    fn a_retry_cannot_overwrite_a_replacement_or_a_more_recent_retry() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("library.sqlite");
+        let mut library = Library::open(path.to_str().unwrap()).unwrap();
+        let mut book = two_chapters().0;
+        let id = library
+            .store(&book, FetchInto::NewDocument(&Details::default()), "first")
+            .unwrap();
+        // Simulate a book written before content revisions existed.
+        library.connection.execute("DELETE FROM content_revisions", []).unwrap();
+        let (old, revision) = library.document_for_retry(id).unwrap();
+        let mut other = Library::open(path.to_str().unwrap()).unwrap();
+        book.sections[1].title = "New".to_string();
+        other.store(&book, FetchInto::Replacing(id), "second").unwrap();
+        assert!(library.store_missing_read(id, &old, &revision).is_err());
+        let (fresh, revision) = library.document_for_retry(id).unwrap();
+        assert_eq!(fresh.sections[1].title, "New");
+        library.update_details(id, &Details::default()).unwrap();
+        other.store_missing_read(id, &fresh, &revision).unwrap();
+        assert!(library.store_missing_read(id, &old, &revision).is_err());
     }
 
     #[test]

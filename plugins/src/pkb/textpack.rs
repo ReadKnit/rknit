@@ -2,7 +2,7 @@ use crate::markdown::{escape_text, link_destination, Markdown};
 use rknit_api::contract::ZipArchive;
 use rknit_api::contract::{
     missing_page, published, safe_export_stem, sections_in_order, source_host, visit_inlines, visit_inlines_mut, Error,
-    Links, Output, Rendering, Result,
+    Links, Output, Rendering, Result, SECTION_NUMBERS,
 };
 use rknit_api::ir::{Block, BlockKind, Definition, Document, ImageSource, Inline, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
@@ -84,7 +84,7 @@ impl RendererPlugin for TextPack {
     }
 }
 
-fn prepare_section_blocks(blocks: &[Block], order: u16, asset_map: &HashMap<String, String>) -> Vec<Block> {
+fn prepare_section_blocks(blocks: &[Block], order: u32, asset_map: &HashMap<String, String>) -> Vec<Block> {
     let prefix = |id: &str| format!("s{}-{}", order, id);
     let mut cloned = blocks.to_vec();
     fn walk(blocks: &mut [Block], prefix: &dyn Fn(&str) -> String) {
@@ -194,10 +194,10 @@ fn build_textpack_markdown(document: &Document, asset_map: &HashMap<String, Stri
 
     if sections.len() > 1 {
         out.push_str("\n## Contents\n\n");
-        fn write_toc(sections: &[Section], depth: usize, order: &mut u16, out: &mut String) {
+        fn write_toc(sections: &[Section], depth: usize, order: &mut u32, out: &mut String) {
             for section in sections {
-                let cur = *order;
                 *order += 1;
+                let cur = *order;
                 let label = if section.title.trim().is_empty() {
                     format!("Section {}", cur)
                 } else {
@@ -212,11 +212,11 @@ fn build_textpack_markdown(document: &Document, asset_map: &HashMap<String, Stri
                 write_toc(&section.sections, depth + 1, order, out);
             }
         }
-        let mut toc_order = 1u16;
+        let mut toc_order = 0u32;
         write_toc(&document.sections, 0, &mut toc_order, &mut out);
     }
 
-    for (section, order) in sections.into_iter().zip(1u16..) {
+    for (section, order) in sections.into_iter().zip(SECTION_NUMBERS) {
         let heading = if section.title.trim().is_empty() {
             format!("Section {}", order)
         } else {

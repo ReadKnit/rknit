@@ -150,6 +150,7 @@ fn referenced_urls(blocks: &[Block], page_url: &str) -> Vec<UrlDesc> {
 pub struct WebSource {
     pub urls: Vec<UrlDesc>,
     pub follow_internal_links: bool,
+    pub excluded: Vec<String>,
     pub jobs: usize,
     pub downloader: Arc<dyn Downloader>,
     pub retries: Retries,
@@ -162,6 +163,7 @@ impl WebSource {
             follow_internal_links: false,
             jobs: 4,
             downloader,
+            excluded: vec![],
             retries: Retries::default(),
         }
     }
@@ -171,7 +173,8 @@ impl WebSource {
             downloader: Arc::new(Retrying::new(self.downloader.clone(), self.retries)),
             jobs: self.jobs,
             progress,
-            visited: HashMap::new(),
+            visited: self.excluded.iter().map(|url| (page_key(url), vec![])).collect(),
+            reserved: Default::default(),
             first_name: None,
             downloaded: HashMap::new(),
             assets: vec![],
@@ -210,14 +213,25 @@ fn proposed_details(first: Option<&Section>, name: &str) -> Details {
 impl Source for WebSource {
     fn read(&self, progress: &Arc<dyn ProgressTracker>) -> Result<Document> {
         let mut fetch = self.fetch(progress);
-        let mut sections = fetch.sections(&self.urls, FailedPages::Kept, true)?;
+        // Read policy before queuing chapters. A policy request from a snapshot
+        // would otherwise sit behind every prefetch, delaying refusal handling.
+        let snapshots = progress.takes_snapshots();
+        if snapshots {
+            let policy = Retrying::for_discovery(fetch.downloader.clone());
+            fetch.reserved = reservation::reservations(&self.urls, policy.as_ref());
+            // Each retry session inherits the holds in effect when it starts.
+            fetch.downloader = Arc::new(Retrying::new(policy, self.retries));
+        }
+        let mut sections = fetch.sections(&self.urls, FailedPages::Kept, snapshots)?;
         if self.follow_internal_links {
             fetch.referenced_pages_into(&mut sections)?;
         }
-        let policy = Retrying::for_discovery(fetch.downloader.clone());
-        let reserved = reservation::reservations(&self.urls, policy.as_ref());
-        let mut document = fetch.into_document(sections);
-        document.reserved = reserved;
+        if !snapshots {
+            let policy = Retrying::for_discovery(fetch.downloader.clone());
+            fetch.reserved = reservation::reservations(&self.urls, policy.as_ref());
+        }
+        let document = fetch.into_document(sections);
+        rknit_api::contract::section_count(&document)?;
         Ok(document)
     }
 
@@ -234,19 +248,25 @@ impl Source for WebSource {
                 ..Default::default()
             })
             .collect();
+        let mut images: HashSet<_> = missing
+            .into_iter()
+            .filter(|item| item.kind == MissingKind::Image)
+            .map(|item| item.address)
+            .collect();
         if !pages.is_empty() {
             let mut read = fetch.download_pages(&pages, FailedPages::Kept, &|_| {})?;
             let mut filled = HashSet::new();
             fill_pages(&mut document.sections, &mut read, &mut fetch.missing, &mut filled);
-            fetch.images_of(&mut document.sections, None, Some(&filled))?;
+            for section in sections_in_order(document) {
+                if filled.contains(&section.attribution.source) {
+                    images::remote_images(&section.blocks, |url, _| {
+                        images.insert(url.to_string());
+                    });
+                }
+            }
         }
-        let images: HashSet<String> = missing
-            .iter()
-            .filter(|item| item.kind == MissingKind::Image)
-            .map(|item| item.address.clone())
-            .collect();
         if !images.is_empty() {
-            fetch.images_of(&mut document.sections, Some(&images), None)?;
+            fetch.images_of(&mut document.sections, Some(&images))?;
         }
         document.assets = fetch.assets;
         document.missing = fetch.missing;
@@ -276,12 +296,10 @@ fn fill_pages(
     }
 }
 
-fn blocks_of<'a>(sections: &'a mut [Section], pages: Option<&HashSet<String>>, into: &mut Vec<&'a mut [Block]>) {
+fn blocks_of<'a>(sections: &'a mut [Section], into: &mut Vec<&'a mut [Block]>) {
     for section in sections {
-        if pages.is_none_or(|pages| pages.contains(&section.attribution.source)) {
-            into.push(&mut section.blocks);
-        }
-        blocks_of(&mut section.sections, pages, into);
+        into.push(&mut section.blocks);
+        blocks_of(&mut section.sections, into);
     }
 }
 
@@ -316,6 +334,7 @@ struct Fetch<'a> {
     jobs: usize,
     progress: &'a Arc<dyn ProgressTracker>,
     visited: HashMap<String, Vec<UrlDesc>>,
+    reserved: Vec<rknit_api::ir::Reservation>,
     first_name: Option<String>,
     downloaded: HashMap<String, String>,
     assets: Vec<Asset>,
@@ -323,14 +342,9 @@ struct Fetch<'a> {
 }
 
 impl<'a> Fetch<'a> {
-    fn images_of(
-        &mut self,
-        sections: &mut [Section],
-        only: Option<&HashSet<String>>,
-        pages: Option<&HashSet<String>>,
-    ) -> Result<()> {
+    fn images_of(&mut self, sections: &mut [Section], only: Option<&HashSet<String>>) -> Result<()> {
         let mut shown = vec![];
-        blocks_of(sections, pages, &mut shown);
+        blocks_of(sections, &mut shown);
         images::download_images(
             &mut shown,
             only,
@@ -350,7 +364,7 @@ impl<'a> Fetch<'a> {
             self.download_pages(urls, failed, &|_| {})?
         };
         let mut sections = self.placed(urls, &mut read);
-        self.images_of(&mut sections, None, None)?;
+        self.images_of(&mut sections, None)?;
         Ok(sections)
     }
 
@@ -390,13 +404,29 @@ impl<'a> Fetch<'a> {
                 jobs: self.jobs,
                 progress: self.progress,
                 visited: self.visited.clone(),
+                reserved: self.reserved.clone(),
                 first_name: self.first_name.clone(),
                 downloaded: HashMap::new(),
                 assets: vec![],
                 missing: self.missing.clone(),
             };
             let sections = fetch.placed(urls, &mut so_far);
-            fetch.into_document(sections)
+            let mut document = fetch.into_document(sections);
+            let mut seen = HashSet::new();
+            let mut pending = vec![];
+            for section in sections_in_order(&document) {
+                images::remote_images(&section.blocks, |url, _| {
+                    if seen.insert(url.to_string()) {
+                        pending.push(Missing {
+                            address: url.to_string(),
+                            kind: MissingKind::Image,
+                            reason: NOT_READ_YET.to_string(),
+                        });
+                    }
+                });
+            }
+            document.missing.extend(pending);
+            document
         });
     }
 
@@ -405,6 +435,7 @@ impl<'a> Fetch<'a> {
             sections,
             assets: self.assets,
             missing: self.missing,
+            reserved: self.reserved,
             ..Default::default()
         };
         let first = sections_in_order(&document)
@@ -478,8 +509,9 @@ impl<'a> Fetch<'a> {
         let mut to_download = vec![];
         not_fetched(urls, &self.visited, &mut HashSet::new(), &mut to_download);
         if !to_download.is_empty() {
-            self.progress
-                .will_download_pages(u16::try_from(to_download.len()).unwrap_or(u16::MAX));
+            self.progress.will_download_pages(
+                u32::try_from(to_download.len()).map_err(|_| Error::new("Too many pages to download"))?,
+            );
             self.downloader.will_download(
                 &to_download
                     .iter()
@@ -749,7 +781,7 @@ mod tests {
 
     struct LinkedSite {
         pages: HashMap<&'static str, String>,
-        told: std::sync::Mutex<Vec<u16>>,
+        told: std::sync::Mutex<Vec<u32>>,
     }
 
     impl Downloader for LinkedSite {
@@ -770,10 +802,10 @@ mod tests {
         fn did_fail(&self, _download: Download, error: rknit_api::contract::Error) -> Result<()> {
             Err(error)
         }
-        fn will_download_pages(&self, number_of_links: u16) {
+        fn will_download_pages(&self, number_of_links: u32) {
             self.told.lock().unwrap().push(number_of_links);
         }
-        fn will_download_images(&self, _number_of_images: u16) {}
+        fn will_download_images(&self, _number_of_images: u32) {}
     }
 
     #[test]
@@ -847,6 +879,7 @@ mod tests {
             follow_internal_links: true,
             jobs: 2,
             downloader: site.clone(),
+            excluded: vec![],
             retries: Retries::default(),
         };
         let observer: Arc<dyn ProgressTracker> = site.clone();
@@ -859,6 +892,14 @@ mod tests {
             .collect();
         assert_eq!(sources, ["http://example.com/three"]);
         assert_eq!(*site.told.lock().unwrap(), [2, 1]);
+        let origin = Origin {
+            follow_internal_links: true,
+            excluded: vec!["http://example.com/three#skip".into()],
+            ..Default::default()
+        };
+        let document = origin.source_of(&source.urls, site.clone()).read(&observer).unwrap();
+        assert_eq!(document.sections.len(), 2);
+        assert_eq!(*site.told.lock().unwrap(), [2, 1, 2]);
     }
 
     struct OnePage(&'static str);
@@ -895,6 +936,7 @@ over two lines"}</script></head>
             follow_internal_links: false,
             jobs: 1,
             downloader: Arc::new(OnePage(page)),
+            excluded: vec![],
             retries: Retries::default(),
         };
         let progress: Arc<dyn ProgressTracker> = Arc::new(rknit_api::contract::NullTracker {});
@@ -952,6 +994,9 @@ over two lines"}</script></head>
     }
 
     impl ProgressTracker for Recording {
+        fn takes_snapshots(&self) -> bool {
+            false
+        }
         fn did_download(&self, download: Download) {
             let Download { url, .. } = download;
             self.note(format!("read {}", url));
@@ -961,10 +1006,10 @@ over two lines"}</script></head>
             self.note(format!("failed {}", url));
             Ok(())
         }
-        fn will_download_pages(&self, count: u16) {
+        fn will_download_pages(&self, count: u32) {
             self.note(format!("pages {}", count));
         }
-        fn will_download_images(&self, count: u16) {
+        fn will_download_images(&self, count: u32) {
             self.note(format!("images {}", count));
         }
     }
@@ -982,6 +1027,7 @@ over two lines"}</script></head>
             follow_internal_links: false,
             jobs: 1,
             downloader: recording.clone(),
+            excluded: vec![],
             retries: Retries::default(),
         };
         let progress: Arc<dyn ProgressTracker> = recording.clone();
@@ -1014,8 +1060,8 @@ over two lines"}</script></head>
         fn did_fail(&self, _download: Download, _error: rknit_api::contract::Error) -> Result<()> {
             Ok(())
         }
-        fn will_download_pages(&self, _count: u16) {}
-        fn will_download_images(&self, _count: u16) {}
+        fn will_download_pages(&self, _count: u32) {}
+        fn will_download_images(&self, _count: u32) {}
         fn read_so_far(&self, so_far: &dyn Fn() -> Document) {
             self.0.lock().unwrap().push(so_far());
         }
@@ -1039,6 +1085,7 @@ over two lines"}</script></head>
             follow_internal_links: false,
             jobs: 1,
             downloader: Arc::new(Recording(std::sync::Mutex::new(vec![]))),
+            excluded: vec![],
             retries: Retries::default(),
         };
         let taking = Arc::new(TakesSoFar(std::sync::Mutex::new(vec![])));
@@ -1060,9 +1107,18 @@ over two lines"}</script></head>
         let gone = ("gone".to_string(), "No page https://site.com/gone".to_string());
         let not_yet = |path: &str| (path.to_string(), NOT_READ_YET.to_string());
         assert_eq!(so_far.len(), 3);
-        assert_eq!(missing(&so_far[0]), [gone.clone(), not_yet("a/1"), not_yet("b")]);
-        assert_eq!(missing(&so_far[1]), [gone.clone(), not_yet("b")]);
-        assert_eq!(missing(&so_far[2]), [gone]);
+        assert_eq!(
+            missing(&so_far[0]),
+            [gone.clone(), not_yet("a/1"), not_yet("b"), not_yet("a.png")]
+        );
+        assert_eq!(
+            missing(&so_far[1]),
+            [gone.clone(), not_yet("b"), not_yet("a.png"), not_yet("a/1.png")]
+        );
+        assert_eq!(
+            missing(&so_far[2]),
+            [gone, not_yet("a.png"), not_yet("a/1.png"), not_yet("b.png")]
+        );
         for document in so_far.iter() {
             let sources: Vec<_> = sections_in_order(document)
                 .iter()
@@ -1089,8 +1145,8 @@ over two lines"}</script></head>
                 Err(error)
             }
         }
-        fn will_download_pages(&self, _count: u16) {}
-        fn will_download_images(&self, _count: u16) {}
+        fn will_download_pages(&self, _count: u32) {}
+        fn will_download_images(&self, _count: u32) {}
     }
 
     #[test]

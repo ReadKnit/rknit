@@ -54,7 +54,7 @@ pub struct Chunk {
     pub chunk_id: String,
     pub chunk_index: usize,
     pub section_chunk_index: usize,
-    pub display_order: u16,
+    pub display_order: u32,
     pub book_title: String,
     pub book_author: String,
     pub section_title: String,
@@ -123,9 +123,10 @@ impl RendererPlugin for Chunks<'_> {
 
 pub fn chunk_document(document: &Document, config: &ChunkConfig, tokenizer: &dyn Tokenizer) -> Result<Vec<Chunk>> {
     config.validate()?;
+    rknit_api::contract::section_count(document)?;
     let doc_key = document_key(document);
     let mut out = Vec::new();
-    let mut display_order = 1u16;
+    let mut display_order = 0u32;
     let mut initial_ancestors = Vec::new();
     if !document.details.title.trim().is_empty() {
         initial_ancestors.push(document.details.title.trim().to_string());
@@ -140,6 +141,14 @@ pub fn chunk_document(document: &Document, config: &ChunkConfig, tokenizer: &dyn
         &mut display_order,
         &mut out,
     );
+    if out
+        .iter()
+        .any(|chunk| chunk.token_count.max(chunk.text_token_count) > config.max_tokens)
+    {
+        return Err(Error::new(
+            "A chunk cannot fit within max_tokens. Increase the token limit.",
+        ));
+    }
     Ok(out)
 }
 
@@ -151,12 +160,12 @@ fn walk_sections(
     doc_key: &str,
     config: &ChunkConfig,
     tokenizer: &dyn Tokenizer,
-    display_order: &mut u16,
+    display_order: &mut u32,
     out: &mut Vec<Chunk>,
 ) {
     for section in sections {
-        let order = *display_order;
         *display_order += 1;
+        let order = *display_order;
 
         let mut section_path = ancestors.to_vec();
         let clean_title = section.title.trim();
@@ -204,7 +213,7 @@ impl Unit {
 fn chunk_section(
     document: &Document,
     section: &Section,
-    display_order: u16,
+    display_order: u32,
     section_path: &[String],
     doc_key: &str,
     config: &ChunkConfig,
@@ -351,7 +360,7 @@ fn chunk_section(
 fn pack_section_units(
     document: &Document,
     section: &Section,
-    display_order: u16,
+    display_order: u32,
     doc_key: &str,
     units: &[Unit],
     config: &ChunkConfig,
@@ -435,15 +444,14 @@ fn pack_section_units(
 
         let plain_units: Vec<Unit> = window.iter().map(|(_, u)| u.clone()).collect();
         let (mut markdown, mut text) = assemble_payload(&prefix, &plain_units);
-        if tokenizer.count(&markdown) > config.max_tokens {
-            let end = tokenizer.prefix_within(&markdown, config.max_tokens);
-            markdown.truncate(end);
-            markdown = markdown.trim_end().to_string();
-        }
-        if tokenizer.count(&text) > config.max_tokens {
-            let end = tokenizer.prefix_within(&text, config.max_tokens);
-            text.truncate(end);
-            text = text.trim_end().to_string();
+        let mut token_count = tokenizer.count(&markdown);
+        let mut text_token_count = tokenizer.count(&text);
+        // A separator can cost more tokens when the body follows it.
+        // Omit the repeated heading before giving up on the complete body.
+        if prefix.is_some() && token_count.max(text_token_count) > config.max_tokens {
+            (markdown, text) = assemble_payload(&None, &plain_units);
+            token_count = tokenizer.count(&markdown);
+            text_token_count = tokenizer.count(&text);
         }
 
         let anchor = window
@@ -464,8 +472,7 @@ fn pack_section_units(
 
         let source_url = section.attribution.source.clone();
         let citation_url = make_citation_url(&source_url, anchor.as_deref());
-        let token_count = tokenizer.count(&markdown);
-        let text_token_count = tokenizer.count(&text);
+
         let content_hash = fnv1a_hex(markdown.as_bytes());
         let chunk_index = out.len();
         let chunk_id = format!("{}-s{:03}-c{:03}", doc_key, display_order, section_chunk_index);
@@ -1507,6 +1514,37 @@ mod tests {
                 sections: vec![],
             }],
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn byte_token_budgets_preserve_all_text_or_fail() {
+        #[derive(Deserialize)]
+        struct Case {
+            text: String,
+            max_tokens: usize,
+            fits: bool,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../../../fixtures/chunk-budgets.json")).unwrap();
+        let tokenizer = crate::chunks::tokenizer::TiktokenTokenizer::from_bytes("bytes", b"YQ== 0").unwrap();
+        for case in cases {
+            let doc = doc_from_html("", "", "https://example.org/", &format!("<p>{}</p>", case.text));
+            let config = ChunkConfig {
+                max_tokens: case.max_tokens,
+                overlap_tokens: 0,
+                prepend_heading_path: false,
+                ..Default::default()
+            };
+            let result = chunk_document(&doc, &config, &tokenizer);
+            if case.fits {
+                let chunks = result.unwrap();
+                assert_eq!(
+                    chunks.iter().map(|chunk| chunk.text.as_str()).collect::<String>(),
+                    case.text
+                );
+            } else {
+                assert!(result.unwrap_err().cause.contains("max_tokens"));
+            }
         }
     }
 

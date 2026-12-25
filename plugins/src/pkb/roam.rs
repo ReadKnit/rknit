@@ -2,6 +2,7 @@ use crate::markdown::fence;
 use crate::pkb::obsidian::safe_note_title;
 use rknit_api::contract::{
     inlines_text, missing_page, safe_export_stem, sections_in_order, visit_inlines, Error, Links, Rendering, Result,
+    SECTION_NUMBERS,
 };
 use rknit_api::ir::{Block, BlockKind, Cell, Date, Definition, Document, ImageSource, Inline, Missing, Section, Style};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
@@ -439,20 +440,20 @@ impl RendererPlugin for RoamJson {
         let sections = sections_in_order(document);
         let digits = sections.len().to_string().len().max(2);
 
-        let file_key_of = |order: u16, _: &Section| format!("sec-{}", order);
-        let page_title_of = |order: u16, section: &Section| {
+        let file_key_of = |order: u32, _: &Section| format!("sec-{}", order);
+        let page_title_of = |order: u32, section: &Section| {
             let sec = safe_note_title(&section.title, "Chapter");
             format!("{}/{:0digits$} {}", book_title, order, sec, digits = digits)
         };
 
         let file_keys: Vec<String> = sections
             .iter()
-            .zip(1u16..)
+            .zip(SECTION_NUMBERS)
             .map(|(s, order)| file_key_of(order, s))
             .collect();
         let page_titles: Vec<String> = sections
             .iter()
-            .zip(1u16..)
+            .zip(SECTION_NUMBERS)
             .map(|(s, order)| page_title_of(order, s))
             .collect();
         let titles_by_file: HashMap<String, String> =

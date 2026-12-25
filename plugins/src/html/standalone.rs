@@ -1,7 +1,7 @@
 use crate::html::{push_escaped, Html};
 use rknit_api::contract::{
     encode_base64, missing_page, published, safe_export_stem, sections_in_order, source_host, visit_inlines_mut, Links,
-    Rendering, Result,
+    Rendering, Result, SECTION_NUMBERS,
 };
 use rknit_api::ir::{Asset, Block, BlockKind, Document, ImageSource, Inline, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
@@ -122,13 +122,13 @@ fn render_standalone_html(document: &Document) -> String {
     let sections = sections_in_order(document);
     if sections.len() > 1 {
         out.push_str("<nav class=\"book-toc\" id=\"contents\">\n<h2>Contents</h2>\n");
-        let mut toc_order = 1u16;
+        let mut toc_order = 0u32;
         write_toc(&document.sections, &mut toc_order, &mut out);
         out.push_str("</nav>\n");
     }
 
     out.push_str("<main>\n");
-    for (section, order) in sections.into_iter().zip(1u16..) {
+    for (section, order) in sections.into_iter().zip(SECTION_NUMBERS) {
         write_chapter(
             section,
             order,
@@ -142,14 +142,14 @@ fn render_standalone_html(document: &Document) -> String {
     out
 }
 
-fn write_toc(sections: &[Section], order: &mut u16, out: &mut String) {
+fn write_toc(sections: &[Section], order: &mut u32, out: &mut String) {
     if sections.is_empty() {
         return;
     }
     out.push_str("<ol>\n");
     for section in sections {
-        let current = *order;
         *order += 1;
+        let current = *order;
         out.push_str(&format!("<li><a href=\"#section-{}\">", current));
         let label = if section.title.trim().is_empty() {
             format!("Section {}", current)
@@ -167,7 +167,7 @@ fn write_toc(sections: &[Section], order: &mut u16, out: &mut String) {
     out.push_str("</ol>\n");
 }
 
-fn prefix_blocks(blocks: &[Block], order: u16) -> Vec<Block> {
+fn prefix_blocks(blocks: &[Block], order: u32) -> Vec<Block> {
     let prefix_id = |id: &str| format!("s{}-{}", order, id);
     let mut cloned = blocks.to_vec();
     fn walk_blocks(blocks: &mut [Block], prefix_id: &dyn Fn(&str) -> String) {
@@ -229,7 +229,7 @@ fn localize_single_html_href(links: &Links, href: &str) -> String {
 
 fn write_chapter(
     section: &Section,
-    order: u16,
+    order: u32,
     failed: Option<&Missing>,
     links: &Links,
     assets: &HashMap<&str, String>,

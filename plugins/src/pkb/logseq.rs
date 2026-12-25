@@ -1,7 +1,7 @@
 use crate::markdown::{escape_text, Markdown};
 use crate::pkb::obsidian::safe_note_title;
 use rknit_api::contract::{
-    missing_page, sections_in_order, visit_inlines, visit_inlines_mut, Links, Rendering, Result,
+    missing_page, sections_in_order, visit_inlines, visit_inlines_mut, Links, Rendering, Result, SECTION_NUMBERS,
 };
 use rknit_api::ir::{Block, BlockKind, Definition, Document, ImageSource, Inline, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
@@ -285,23 +285,23 @@ impl RendererPlugin for LogseqPages {
         let sections = sections_in_order(document);
         let digits = sections.len().to_string().len().max(2);
 
-        let page_name_of = |order: u16, section: &Section| {
+        let page_name_of = |order: u32, section: &Section| {
             let sec = safe_note_title(&section.title, "Chapter");
             format!("{}/{:0digits$} {}", book_name, order, sec, digits = digits)
         };
-        let file_of = |order: u16, section: &Section| {
+        let file_of = |order: u32, section: &Section| {
             let sec = safe_note_title(&section.title, "Chapter");
             format!("pages/{}___{:0digits$} {}.md", book_name, order, sec, digits = digits)
         };
 
         let page_names: Vec<String> = sections
             .iter()
-            .zip(1u16..)
+            .zip(SECTION_NUMBERS)
             .map(|(s, order)| page_name_of(order, s))
             .collect();
         let files: Vec<String> = sections
             .iter()
-            .zip(1u16..)
+            .zip(SECTION_NUMBERS)
             .map(|(s, order)| file_of(order, s))
             .collect();
         let page_names_by_file: HashMap<String, String> =
@@ -390,7 +390,7 @@ impl RendererPlugin for LogseqPages {
         output.write(&format!("pages/{}.md", book_name), root_page.as_bytes())?;
 
         for (idx, (section, file)) in sections.iter().zip(&files).enumerate() {
-            let order = (idx + 1) as u16;
+            let order = (idx + 1) as u32;
             let page_name = &page_names[idx];
             let mut page = format!(
                 "title:: {}\nbook:: [[{}]]\norder:: {}\ntags:: readknit\n",

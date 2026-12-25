@@ -58,11 +58,11 @@ impl FetchObserver for Recorder {
         false
     }
 
-    fn will_download_pages(&self, count: u16) {
+    fn will_download_pages(&self, count: u32) {
         self.told.lock().unwrap().push(format!("{} pages", count));
     }
 
-    fn will_download_images(&self, count: u16) {
+    fn will_download_images(&self, count: u32) {
         self.told.lock().unwrap().push(format!("{} images", count));
     }
 
@@ -342,8 +342,8 @@ impl FetchObserver for GoesOn {
     fn did_fail(&self, _download: Download, _reason: String) -> bool {
         true
     }
-    fn will_download_pages(&self, _count: u16) {}
-    fn will_download_images(&self, _count: u16) {}
+    fn will_download_pages(&self, _count: u32) {}
+    fn will_download_images(&self, _count: u32) {}
     fn is_cancelled(&self) -> bool {
         false
     }
@@ -363,8 +363,8 @@ impl FetchObserver for CancelsAfterAPage {
     fn did_fail(&self, _download: Download, _reason: String) -> bool {
         true
     }
-    fn will_download_pages(&self, _count: u16) {}
-    fn will_download_images(&self, _count: u16) {}
+    fn will_download_pages(&self, _count: u32) {}
+    fn will_download_images(&self, _count: u32) {}
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
     }

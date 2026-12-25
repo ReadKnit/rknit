@@ -1,6 +1,6 @@
 use super::{chapter_rel_path, BOOK_CSS_PATH, NAV_PATH, NCX_PATH, READER_CSS_PATH};
 use crate::html::escaped;
-use rknit_api::contract::{sections_in_order, visit_inlines};
+use rknit_api::contract::{sections_in_order, visit_inlines, SECTION_NUMBERS};
 use rknit_api::ir::{Asset, Document, Inline};
 
 struct ItemsStringContent {
@@ -16,7 +16,7 @@ fn get_items_strings(document: &Document, cover: Option<&Asset>) -> ItemsStringC
     let mut manifest_items_str = String::new();
     let mut spine_items_str = String::new();
     let sections = sections_in_order(document);
-    for (order, section) in (1..).zip(&sections) {
+    for (order, section) in SECTION_NUMBERS.zip(&sections) {
         let mut has_math = false;
         visit_inlines(&section.blocks, &mut |inline| {
             has_math |= matches!(inline, Inline::Math { .. })
@@ -24,7 +24,7 @@ fn get_items_strings(document: &Document, cover: Option<&Asset>) -> ItemsStringC
         manifest_items_str.push_str(&format!(
             "\n\t<item id=\"entry-{}\" href=\"{}\" media-type=\"{}\"{} />",
             order,
-            chapter_rel_path(order as u16),
+            chapter_rel_path(order),
             XHTML_MEDIA_TYPE,
             if has_math { " properties=\"mathml\"" } else { "" }
         ));

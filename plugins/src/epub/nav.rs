@@ -2,11 +2,11 @@ use super::{chapter_rel_path, section_label};
 use crate::html::escaped;
 use rknit_api::ir::{Document, Section};
 
-fn items(sections: &[Section], order: &mut u16, indent: usize, out: &mut String) {
+fn items(sections: &[Section], order: &mut u32, indent: usize, out: &mut String) {
     let pad = "  ".repeat(indent);
     for section in sections {
-        let own = *order;
         *order += 1;
+        let own = *order;
         out.push_str(&format!(
             "{pad}<li><a href=\"{}\">{}</a>",
             chapter_rel_path(own),
@@ -29,7 +29,7 @@ pub(crate) fn nav_xhtml(document: &Document) -> String {
     };
     let title = escaped(&document.details.title, false);
     let mut list = String::new();
-    items(&document.sections, &mut 1, 3, &mut list);
+    items(&document.sections, &mut 0, 3, &mut list);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>

@@ -91,8 +91,11 @@ test('individual section and asset reads match the stored rows', () => {
   const { sections, assets } = library.document(id);
   const section = library.section(id, 2);
   assert.deepEqual(section, { ...sections[1], sections: [] });
-  for (const order of [0, 1.5, NaN, sections.length + 1, 65537]) {
-    assert.throws(() => library.section(id, order));
+  for (const order of [0, 1.5, NaN, 2 ** 32]) {
+    assert.throws(() => library.section(id, order), /Invalid section number/);
+  }
+  for (const order of [sections.length + 1, 65_537, 2 ** 32 - 1]) {
+    assert.throws(() => library.section(id, order), new RegExp(`has no section ${order}$`));
   }
   assert.ok(assets.length);
   const asset = library.asset(id, assets[0].path);
@@ -142,7 +145,8 @@ test('library.document returns the full document and image bytes matching plugin
       output.write('handed.txt', '');
     },
   }, {});
-  const stored = library.document(id);
+  const { revision, ...stored } = library.document(id);
+  assert.ok(revision);
   assert.deepStrictEqual(stored, handed);
   assert.equal(stored.sections.length, CHAPTERS.length);
   assert.ok(stored.assets.length > 0 && stored.assets.every((asset) => asset.data instanceof Uint8Array));
@@ -206,6 +210,11 @@ test('documents record sites that declared AI reservations during fetch', () => 
   const reserved = [{ site: 'handbook.example', file: 'robots.txt' }];
   assert.deepEqual(library.documents()[0].reserved, reserved);
   assert.deepEqual(library.document(id).reserved, reserved);
+  const snapshots = [];
+  readPages({ urls: [{ url: HANDBOOK + CHAPTERS[0] }] }, loader, {
+    ...observer(), wantsReadSoFar: () => true, readSoFar: (book) => snapshots.push(book),
+  });
+  assert.deepEqual(snapshots[0].reserved, reserved);
   const open = Library.inMemory();
   fetchHandbook(open, savedHandbook());
   assert.deepEqual(open.documents()[0].reserved, []);
@@ -277,13 +286,18 @@ test('incremental readSoFar snapshots can be stored and later replaced by the co
     wantsReadSoFar: () => true,
     readSoFar: (soFar) => taken.push(soFar),
   });
-  assert.deepEqual(taken.map((soFar) => soFar.missing.map((item) => item.address)), [
+  assert.deepEqual(taken.map((soFar) => soFar.missing.filter(({ kind }) => kind === 'page').map((item) => item.address)), [
     [urls[1].url, urls[2].url], [urls[2].url], [],
   ]);
   assert.ok(taken.every((soFar) => soFar.sections.length === 3 && soFar.assets.length === 0));
   const id = library.store(taken[0], request);
-  assert.deepEqual(library.documents().map((book) => [book.title, book.section_count, book.missing.length]), [['So Far', 3, 2]]);
+  assert.deepEqual(library.documents().map((book) => [book.title, book.section_count, book.missing.length]), [['So Far', 3, taken[0].missing.length]]);
+  assert.ok(taken.at(-1).missing.some(({ kind }) => kind === 'image'));
+  const recovered = readMissingOf(library.document(id), savedHandbook(), observer());
+  assert.deepEqual(recovered.missing, []);
+  assert.deepEqual(recovered.assets.map(a => a.path).sort(), document.assets.map(a => a.path).sort());
   library.store(taken[1], { replacing: id, source: '{}' });
+  assert.throws(() => library.storeMissingRead(id, recovered), /book changed/);
   assert.equal(library.store(document, { replacing: id, source: '{}' }), id);
   assert.deepEqual(library.documents().map((book) => [book.title, book.section_count, book.missing.length]), [['So Far', 3, 0]]);
   assert.ok(document.assets.length > 0 && document.assets.every((asset) => asset.data instanceof Uint8Array));

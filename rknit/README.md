@@ -38,6 +38,8 @@ rknit fetch --toc 1 https://doc.rust-lang.org/book/
 rknit export 1 --epub rust-book.epub
 ```
 
+Section numbers start at 1 and run through the entire book, including nested chapters and appendices. For example, if the first chapter has two subsections, the next chapter is section 4. Headings within a page do not get their own section numbers.
+
 When menus share a label, `refetch` uses the chapter URLs saved by `fetch --toc` to identify the selected menu. If the match is ambiguous or none of the saved URLs remain, the book stays unchanged. Older books may lack those URLs. Use `toc --pages` to check the menus and `fetch --toc N` to save a new book.
 
 For a book with a scripted sidebar, try the book's home page or a chapter. Discovery reads inline links, HTML fallbacks in `<noscript>`, same-origin contents frames and links marked `rel="contents"` or `rel="toc"`, feeds, and sitemaps. If a site requires JavaScript, open the page in [ReadKnit for Chrome](https://github.com/ReadKnit/chrome-extension) or try the experimental `render-probe` feature on macOS or Linux.

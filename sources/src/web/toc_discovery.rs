@@ -54,7 +54,7 @@ impl TocSource {
 pub struct TocCandidate {
     pub source: TocSource,
     pub label: String,
-    pub url_count: u16,
+    pub url_count: u32,
     pub urls: Vec<UrlDesc>,
 }
 
@@ -64,7 +64,7 @@ impl TocCandidate {
         TocCandidate {
             source,
             label,
-            url_count: count_urls(&urls).min(u16::MAX as usize) as u16,
+            url_count: count_urls(&urls).min(u32::MAX as usize) as u32,
             urls,
         }
     }

@@ -12,6 +12,20 @@ use url::Url;
 
 const MEDIA_FOLDER: &str = "Images";
 
+pub(super) fn remote_images(blocks: &[Block], mut visit: impl FnMut(&str, &[String])) {
+    visit_inlines(blocks, &mut |inline| {
+        if let Inline::Image {
+            source: ImageSource::Remote { url, smaller },
+            ..
+        } = inline
+        {
+            if url.starts_with("http://") || url.starts_with("https://") {
+                visit(url, smaller);
+            }
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn download_images(
     pages: &mut [&mut [Block]],
@@ -24,27 +38,20 @@ pub(super) fn download_images(
     observer: &Arc<dyn ProgressTracker>,
 ) -> Result<()> {
     let mut wanted: Vec<(String, Vec<String>)> = vec![];
+    let mut seen = HashSet::new();
     for blocks in pages.iter() {
-        visit_inlines(blocks, &mut |inline| {
-            if let Inline::Image {
-                source: ImageSource::Remote { url, smaller },
-                ..
-            } = inline
+        remote_images(blocks, |url, smaller| {
+            if only.is_none_or(|only| only.contains(url))
+                && !downloaded.contains_key(url)
+                && seen.insert(url.to_string())
             {
-                let on_the_web = url.starts_with("http://") || url.starts_with("https://");
-                let asked = only.is_none_or(|only| only.contains(url));
-                if on_the_web
-                    && asked
-                    && !downloaded.contains_key(url)
-                    && !wanted.iter().any(|(wanted, ..)| wanted == url)
-                {
-                    wanted.push((url.clone(), smaller.clone()));
-                }
+                wanted.push((url.to_string(), smaller.to_vec()));
             }
         });
     }
     if !wanted.is_empty() {
-        observer.will_download_images(u16::try_from(wanted.len()).unwrap_or(u16::MAX));
+        observer
+            .will_download_images(u32::try_from(wanted.len()).map_err(|_| Error::new("Too many images to download"))?);
         downloader.will_download(&wanted.iter().map(|(url, ..)| url.clone()).collect::<Vec<_>>());
     }
 
@@ -331,8 +338,8 @@ mod tests {
             self.failures.lock().unwrap().push(url.to_string());
             Ok(())
         }
-        fn will_download_pages(&self, _number_of_links: u16) {}
-        fn will_download_images(&self, _number_of_images: u16) {}
+        fn will_download_pages(&self, _number_of_links: u32) {}
+        fn will_download_images(&self, _number_of_images: u32) {}
     }
 
     #[test]

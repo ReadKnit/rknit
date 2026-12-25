@@ -66,7 +66,7 @@ pub enum ErrorCode {
 pub struct OutlineSection {
     pub title: String,
     pub source_url: String,
-    pub display_order: u16,
+    pub display_order: u32,
     pub sections: Vec<OutlineSection>,
 }
 
@@ -81,7 +81,7 @@ pub struct DocumentOutline {
 pub struct SearchHit {
     pub document_id: i64,
     pub document_title: String,
-    pub display_order: u16,
+    pub display_order: u32,
     pub title: String,
     pub excerpt: Vec<ExcerptPart>,
 }
@@ -116,7 +116,7 @@ pub enum TocSource {
 pub struct TocCandidate {
     pub source: TocSource,
     pub label: String,
-    pub url_count: u16,
+    pub url_count: u32,
     pub urls: Vec<UrlDesc>,
 }
 
@@ -198,7 +198,7 @@ pub struct ChunkRecord {
     pub chunk_id: String,
     pub chunk_index: u32,
     pub section_chunk_index: u32,
-    pub display_order: u16,
+    pub display_order: u32,
     pub book_title: String,
     pub book_author: String,
     pub section_title: String,
@@ -404,8 +404,8 @@ pub struct Download {
 pub trait FetchObserver: Send + Sync {
     fn did_download(&self, download: Download);
     fn did_fail(&self, download: Download, reason: String) -> bool;
-    fn will_download_pages(&self, count: u16);
-    fn will_download_images(&self, count: u16);
+    fn will_download_pages(&self, count: u32);
+    fn will_download_images(&self, count: u32);
     fn is_cancelled(&self) -> bool;
 }
 
@@ -421,6 +421,10 @@ impl From<contract::Download<'_>> for Download {
 }
 
 impl ProgressTracker for Progress {
+    fn takes_snapshots(&self) -> bool {
+        false
+    }
+
     fn did_download(&self, download: contract::Download) {
         self.0.did_download(download.into());
     }
@@ -433,11 +437,11 @@ impl ProgressTracker for Progress {
         }
     }
 
-    fn will_download_pages(&self, count: u16) {
+    fn will_download_pages(&self, count: u32) {
         self.0.will_download_pages(count);
     }
 
-    fn will_download_images(&self, count: u16) {
+    fn will_download_images(&self, count: u32) {
         self.0.will_download_images(count);
     }
 
@@ -520,6 +524,7 @@ impl Library {
         observer: Arc<dyn FetchObserver>,
     ) -> Answer<i64> {
         let source = WebSource {
+            excluded: Origin::of(&request.source).unwrap_or_default().excluded,
             follow_internal_links: request.follow_internal_links,
             jobs: request.jobs.max(1) as usize,
             ..WebSource::new(request.urls, downloader(loader))
