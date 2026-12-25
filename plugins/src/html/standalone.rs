@@ -1,9 +1,10 @@
 use crate::html::{push_escaped, Html};
+use crate::sections::{section_label, single_file_blocks, single_file_href};
 use rknit_api::contract::{
-    encode_base64, missing_page, published, safe_export_stem, sections_in_order, source_host, visit_inlines_mut, Links,
-    Rendering, Result, SECTION_NUMBERS,
+    encode_base64, missing_page, published, safe_export_stem, sections_in_order, source_host, Rendering, Result,
+    SECTION_NUMBERS,
 };
-use rknit_api::ir::{Asset, Block, BlockKind, Document, ImageSource, Inline, Missing, Section};
+use rknit_api::ir::{Asset, Document, ImageSource, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
 use std::collections::HashMap;
 
@@ -63,8 +64,6 @@ fn render_standalone_html(document: &Document) -> String {
         .map(|asset| (asset.path.as_str(), data_uri(asset)))
         .collect();
 
-    let links = Links::new(document, |order, _| format!("__sec_{}__", order));
-
     let mut out = String::from("<!DOCTYPE html>\n<html");
     if !document.details.lang_code.trim().is_empty() {
         out.push_str(" lang=\"");
@@ -120,6 +119,7 @@ fn render_standalone_html(document: &Document) -> String {
     out.push_str("</header>\n");
 
     let sections = sections_in_order(document);
+    let href = single_file_href(&sections);
     if sections.len() > 1 {
         out.push_str("<nav class=\"book-toc\" id=\"contents\">\n<h2>Contents</h2>\n");
         let mut toc_order = 0u32;
@@ -133,7 +133,7 @@ fn render_standalone_html(document: &Document) -> String {
             section,
             order,
             missing_page(document, section),
-            &links,
+            &href,
             &assets,
             &mut out,
         );
@@ -151,12 +151,7 @@ fn write_toc(sections: &[Section], order: &mut u32, out: &mut String) {
         *order += 1;
         let current = *order;
         out.push_str(&format!("<li><a href=\"#section-{}\">", current));
-        let label = if section.title.trim().is_empty() {
-            format!("Section {}", current)
-        } else {
-            section.title.trim().to_string()
-        };
-        push_escaped(&label, false, out);
+        push_escaped(section_label(section, current).trim(), false, out);
         out.push_str("</a>");
         if !section.sections.is_empty() {
             out.push('\n');
@@ -167,81 +162,16 @@ fn write_toc(sections: &[Section], order: &mut u32, out: &mut String) {
     out.push_str("</ol>\n");
 }
 
-fn prefix_blocks(blocks: &[Block], order: u32) -> Vec<Block> {
-    let prefix_id = |id: &str| format!("s{}-{}", order, id);
-    let mut cloned = blocks.to_vec();
-    fn walk_blocks(blocks: &mut [Block], prefix_id: &dyn Fn(&str) -> String) {
-        for block in blocks.iter_mut() {
-            if let Some(id) = &mut block.id {
-                if !id.is_empty() {
-                    *id = prefix_id(id);
-                }
-            }
-            for anchor in &mut block.anchors {
-                if !anchor.is_empty() {
-                    *anchor = prefix_id(anchor);
-                }
-            }
-            match &mut block.kind {
-                BlockKind::Heading { level, .. } => {
-                    *level = (*level).saturating_add(1).clamp(3, 6);
-                }
-                BlockKind::List { items, .. } => {
-                    for item in items {
-                        walk_blocks(item, prefix_id);
-                    }
-                }
-                BlockKind::Quote { blocks } => walk_blocks(blocks, prefix_id),
-                BlockKind::Definitions { entries } => {
-                    for entry in entries {
-                        if let rknit_api::ir::Definition::Description { blocks } = entry {
-                            walk_blocks(blocks, prefix_id);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    walk_blocks(&mut cloned, &prefix_id);
-    visit_inlines_mut(&mut cloned, &mut |inline| {
-        if let Inline::Anchor { id } = inline {
-            if !id.is_empty() {
-                *id = prefix_id(id);
-            }
-        }
-    });
-    cloned
-}
-
-fn localize_single_html_href(links: &Links, href: &str) -> String {
-    let localized = links.localize(href, "__standalone__");
-    if let Some(rest) = localized.strip_prefix("__sec_") {
-        if let Some((num_part, tail)) = rest.split_once("__") {
-            return match tail.strip_prefix('#') {
-                Some(anchor) if !anchor.is_empty() => format!("#s{}-{}", num_part, anchor),
-                _ => format!("#section-{}", num_part),
-            };
-        }
-    }
-    localized
-}
-
 fn write_chapter(
     section: &Section,
     order: u32,
     failed: Option<&Missing>,
-    links: &Links,
+    href: &dyn Fn(&str) -> String,
     assets: &HashMap<&str, String>,
     out: &mut String,
 ) {
     out.push_str(&format!("<section class=\"chapter\" id=\"section-{}\">\n<h2>", order));
-    let heading = if section.title.trim().is_empty() {
-        format!("Section {}", order)
-    } else {
-        section.title.trim().to_string()
-    };
-    push_escaped(&heading, false, out);
+    push_escaped(section_label(section, order).trim(), false, out);
     out.push_str("</h2>\n");
 
     let mut credits = Vec::new();
@@ -275,9 +205,9 @@ fn write_chapter(
         out.push_str("</p></blockquote>\n");
     }
 
-    let blocks = prefix_blocks(&section.blocks, order);
+    let blocks = single_file_blocks(&section.blocks, order, None);
     let body = Html {
-        href: &|href| localize_single_html_href(links, href),
+        href,
         image_src: &|source| match source {
             ImageSource::Asset { path } => assets.get(path.as_str()).cloned(),
             ImageSource::Remote { url, .. } => Some(url.clone()),
@@ -295,7 +225,7 @@ fn write_chapter(
 mod tests {
     use super::*;
     use rknit_api::contract::Memory;
-    use rknit_api::ir::{Asset, Attribution, Details, MimeType};
+    use rknit_api::ir::{Asset, Attribution, Block, BlockKind, Details, Inline, MimeType};
 
     #[test]
     fn standalone_html_embeds_base64_images_and_resolves_cross_section_anchors() {

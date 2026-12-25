@@ -1,7 +1,7 @@
+use super::note_stems;
 use crate::markdown::{code_span, escape_line_start, escape_text, fence, link_destination};
-use rknit_api::contract::{
-    inlines_text, missing_page, sections_in_order, visit_inlines, Links, Rendering, Result, SECTION_NUMBERS,
-};
+use crate::sections::linked_anchors;
+use rknit_api::contract::{inlines_text, missing_page, sections_in_order, visit_inlines, Links, Rendering, Result};
 use rknit_api::ir::{
     Attribution, Block, BlockKind, Cell, Definition, Document, ImageSource, Inline, Missing, Section, Style,
 };
@@ -34,36 +34,6 @@ pub(crate) fn yaml_quote(value: &str) -> String {
     }
     out.push('"');
     out
-}
-
-pub(crate) fn safe_note_title(raw: &str, fallback: &str) -> String {
-    let mut cleaned = String::new();
-    let mut last_space = false;
-    for c in raw.trim().chars() {
-        let mapped = match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '#' | '^' | '[' | ']' => '-',
-            c if c.is_control() => ' ',
-            c => c,
-        };
-        if mapped.is_whitespace() {
-            if !cleaned.is_empty() && !last_space {
-                cleaned.push(' ');
-                last_space = true;
-            }
-        } else {
-            cleaned.push(mapped);
-            last_space = false;
-        }
-        if cleaned.chars().count() >= 64 {
-            break;
-        }
-    }
-    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c == '-' || c.is_whitespace());
-    if trimmed.is_empty() {
-        fallback.to_string()
-    } else {
-        trimmed.to_string()
-    }
 }
 
 fn clean_heading_target(text: &str) -> String {
@@ -203,8 +173,8 @@ fn wikilink(target_stem: Option<&str>, subpath: Option<&str>, label: &str) -> St
 struct ObsidianWriter<'a> {
     current_file: &'a str,
     links: &'a Links,
-    stems_by_file: &'a HashMap<String, String>,
-    anchors_by_file: &'a HashMap<String, HashMap<String, AnchorTarget>>,
+    stems: &'a [String],
+    anchors: &'a [HashMap<String, AnchorTarget>],
     linked_block_ids: &'a HashSet<String>,
 }
 
@@ -437,43 +407,29 @@ impl ObsidianWriter<'_> {
                     }
                     return;
                 }
-                let mut label_buf = String::new();
-                for child in content {
-                    self.inline(child, false, true, &mut label_buf);
-                }
-                let local = self.links.localize(href, self.current_file);
-                if !local.contains("://") && !local.starts_with("mailto:") {
-                    let (target_file, frag) = match local.split_once('#') {
-                        Some((f, id)) => (if f.is_empty() { self.current_file } else { f }, Some(id)),
-                        None => (local.as_str(), None),
-                    };
-                    if let Some(target_stem) = self.stems_by_file.get(target_file) {
-                        let subpath = frag.filter(|f| !f.is_empty()).map(|f| {
-                            match self.anchors_by_file.get(target_file).and_then(|m| m.get(f)) {
-                                Some(AnchorTarget::Heading(h)) => h.clone(),
-                                Some(AnchorTarget::BlockId(b)) => format!("^{}", b),
-                                None => format!("^{}", clean_block_id(f)),
-                            }
-                        });
-                        let stem_opt = if target_file == self.current_file {
-                            None
-                        } else {
-                            Some(target_stem.as_str())
-                        };
-                        let plain_label = inlines_text(content);
-                        let label = if plain_label.trim().is_empty() {
-                            target_stem.as_str()
-                        } else {
-                            plain_label.trim()
-                        };
-                        let wl = wikilink(stem_opt, subpath.as_deref(), label);
-                        out.push_str(&if in_table { wl.replacen('|', "\\|", 1) } else { wl });
-                        return;
+                if let Some(target) = self.links.target(href) {
+                    let index = target.order as usize - 1;
+                    let stem = self.stems[index].as_str();
+                    let subpath = target.id.map(|id| match self.anchors[index].get(&id) {
+                        Some(AnchorTarget::Heading(h)) => h.clone(),
+                        Some(AnchorTarget::BlockId(b)) => format!("^{b}"),
+                        None => format!("^{}", clean_block_id(&id)),
+                    });
+                    let plain = inlines_text(content);
+                    let label = if plain.trim().is_empty() { stem } else { plain.trim() };
+                    let wl = wikilink(
+                        (target.file != self.current_file).then_some(stem),
+                        subpath.as_deref(),
+                        label,
+                    );
+                    out.push_str(&if in_table { wl.replacen('|', "\\|", 1) } else { wl });
+                } else {
+                    let mut label = String::new();
+                    for child in content {
+                        self.inline(child, false, true, &mut label);
                     }
+                    out.push_str(&format!("[{}]({})", esc_pipe(label), link_destination(href)));
                 }
-                out.push('[');
-                out.push_str(&esc_pipe(label_buf));
-                out.push_str(&format!("]({})", link_destination(&local)));
             }
             Inline::Image { source, alt } => match source {
                 ImageSource::Asset { path } if !in_link => {
@@ -607,57 +563,18 @@ impl RendererPlugin for ObsidianVault {
         output: &mut dyn RendererPluginOutput,
     ) -> Result<Rendering> {
         let sections = sections_in_order(document);
-        let digits = sections.len().to_string().len().max(2);
-        let stem_of = |order: u32, section: &Section| {
-            let clean = safe_note_title(&section.title, "Chapter");
-            format!("{:0digits$} {}", order, clean, digits = digits)
-        };
-        let file_of = |order: u32, section: &Section| format!("{}.md", stem_of(order, section));
-
-        let stems: Vec<String> = sections
+        let stems: Vec<_> = note_stems(&sections).collect();
+        let files: Vec<_> = stems.iter().map(|stem| format!("{stem}.md")).collect();
+        let links = crate::sections::file_links(&sections, &files);
+        let anchors: Vec<_> = sections
             .iter()
-            .zip(SECTION_NUMBERS)
-            .map(|(s, order)| stem_of(order, s))
+            .map(|section| {
+                let mut map = HashMap::new();
+                index_section_anchors(&section.blocks, &mut map);
+                map
+            })
             .collect();
-        let files: Vec<String> = stems.iter().map(|stem| format!("{}.md", stem)).collect();
-        let stems_by_file: HashMap<String, String> = files.iter().cloned().zip(stems.iter().cloned()).collect();
-
-        let links = Links::new(document, file_of);
-
-        let mut anchors_by_file: HashMap<String, HashMap<String, AnchorTarget>> = HashMap::new();
-        for (section, file) in sections.iter().zip(&files) {
-            let mut map = HashMap::new();
-            index_section_anchors(&section.blocks, &mut map);
-            anchors_by_file.insert(file.clone(), map);
-        }
-
-        let mut linked_blocks_by_file: HashMap<String, HashSet<String>> = HashMap::new();
-        for (section, file) in sections.iter().zip(&files) {
-            visit_inlines(&section.blocks, &mut |inline| {
-                if let Inline::Link { href, .. } = inline {
-                    let local = links.localize(href, file);
-                    if !local.contains("://") && !local.starts_with("mailto:") {
-                        if let Some((target, id)) = local.split_once('#') {
-                            if !id.is_empty() {
-                                let target_file = if target.is_empty() { file.as_str() } else { target };
-                                let is_heading = anchors_by_file
-                                    .get(target_file)
-                                    .and_then(|m| m.get(id))
-                                    .is_some_and(|t| matches!(t, AnchorTarget::Heading(_)));
-                                if !is_heading {
-                                    linked_blocks_by_file
-                                        .entry(target_file.to_string())
-                                        .or_default()
-                                        .insert(clean_block_id(id));
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
-        let empty_set = HashSet::new();
+        let linked = linked_anchors(&sections, &links);
         let book_title = document.details.title.trim();
 
         for (idx, (section, file)) in sections.iter().zip(&files).enumerate() {
@@ -692,9 +609,13 @@ impl RendererPlugin for ObsidianVault {
             let writer = ObsidianWriter {
                 current_file: file,
                 links: &links,
-                stems_by_file: &stems_by_file,
-                anchors_by_file: &anchors_by_file,
-                linked_block_ids: linked_blocks_by_file.get(file).unwrap_or(&empty_set),
+                stems: &stems,
+                anchors: &anchors,
+                linked_block_ids: &linked[idx]
+                    .iter()
+                    .filter(|id| !matches!(anchors[idx].get(*id), Some(AnchorTarget::Heading(_))))
+                    .map(|id| clean_block_id(id))
+                    .collect(),
             };
             let body = writer.blocks(&section.blocks);
             if !body.is_empty() {

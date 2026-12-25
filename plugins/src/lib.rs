@@ -4,6 +4,7 @@ pub mod html;
 pub mod jsonl;
 pub mod markdown;
 pub mod pkb;
+mod sections;
 
 use chunks::{ChunkConfig, Chunks, HeuristicTokenizer, Tokenizer};
 use epub::{Epub, EpubPackage};

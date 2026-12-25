@@ -1,10 +1,11 @@
 use crate::markdown::{escape_text, link_destination, Markdown};
+use crate::sections::{section_label, single_file_blocks, single_file_href};
 use rknit_api::contract::ZipArchive;
 use rknit_api::contract::{
-    missing_page, published, safe_export_stem, sections_in_order, source_host, visit_inlines, visit_inlines_mut, Error,
-    Links, Output, Rendering, Result, SECTION_NUMBERS,
+    missing_page, published, safe_export_stem, sections_in_order, source_host, visit_inlines, Error, Output, Rendering,
+    Result, SECTION_NUMBERS,
 };
-use rknit_api::ir::{Block, BlockKind, Definition, Document, ImageSource, Inline, Missing, Section};
+use rknit_api::ir::{Document, Inline, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -55,7 +56,8 @@ impl RendererPlugin for TextPack {
             asset_map.insert(asset.path.clone(), target_path);
         }
 
-        let first_source = sections_in_order(document).into_iter().find_map(|s| {
+        let sections = sections_in_order(document);
+        let first_source = sections.iter().find_map(|s| {
             let u = s.attribution.source.trim();
             (!u.is_empty()).then(|| u.to_string())
         });
@@ -72,7 +74,7 @@ impl RendererPlugin for TextPack {
             .map_err(|e| Error::new(format!("Failed to serialize TextPack info.json: {}", e)))?;
         archive.write("info.json", &info_bytes)?;
 
-        let markdown = build_textpack_markdown(document, &asset_map);
+        let markdown = build_textpack_markdown(document, &sections, &asset_map);
         archive.write("text.md", markdown.as_bytes())?;
 
         let zipped = archive.finish()?;
@@ -84,76 +86,7 @@ impl RendererPlugin for TextPack {
     }
 }
 
-fn prepare_section_blocks(blocks: &[Block], order: u32, asset_map: &HashMap<String, String>) -> Vec<Block> {
-    let prefix = |id: &str| format!("s{}-{}", order, id);
-    let mut cloned = blocks.to_vec();
-    fn walk(blocks: &mut [Block], prefix: &dyn Fn(&str) -> String) {
-        for block in blocks.iter_mut() {
-            if let Some(id) = &mut block.id {
-                if !id.is_empty() {
-                    *id = prefix(id);
-                }
-            }
-            for anchor in &mut block.anchors {
-                if !anchor.is_empty() {
-                    *anchor = prefix(anchor);
-                }
-            }
-            match &mut block.kind {
-                BlockKind::Heading { level, .. } => {
-                    *level = (*level).saturating_add(1).clamp(3, 6);
-                }
-                BlockKind::List { items, .. } => {
-                    for item in items {
-                        walk(item, prefix);
-                    }
-                }
-                BlockKind::Quote { blocks } => walk(blocks, prefix),
-                BlockKind::Definitions { entries } => {
-                    for entry in entries {
-                        if let Definition::Description { blocks } = entry {
-                            walk(blocks, prefix);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    walk(&mut cloned, &prefix);
-    visit_inlines_mut(&mut cloned, &mut |inline| match inline {
-        Inline::Anchor { id } => {
-            if !id.is_empty() {
-                *id = prefix(id);
-            }
-        }
-        Inline::Image {
-            source: ImageSource::Asset { path },
-            ..
-        } => {
-            if let Some(mapped) = asset_map.get(path) {
-                *path = mapped.clone();
-            }
-        }
-        _ => {}
-    });
-    cloned
-}
-
-fn localize_textpack_href(links: &Links, href: &str) -> String {
-    let localized = links.localize(href, "__textpack__");
-    if let Some(rest) = localized.strip_prefix("__sec_") {
-        if let Some((num_part, tail)) = rest.split_once("__") {
-            return match tail.strip_prefix('#') {
-                Some(anchor) if !anchor.is_empty() => format!("#s{}-{}", num_part, anchor),
-                _ => format!("#section-{}", num_part),
-            };
-        }
-    }
-    localized
-}
-
-fn build_textpack_markdown(document: &Document, asset_map: &HashMap<String, String>) -> String {
+fn build_textpack_markdown(document: &Document, sections: &[&Section], asset_map: &HashMap<String, String>) -> String {
     let details = &document.details;
     let title = if details.title.trim().is_empty() {
         "Untitled"
@@ -175,14 +108,13 @@ fn build_textpack_markdown(document: &Document, asset_map: &HashMap<String, Stri
         out.push_str(&format!("\n{}\n", escape_text(details.description.trim())));
     }
 
-    let sections = sections_in_order(document);
-    let links = Links::new(document, |order, _| format!("__sec_{}__", order));
+    let localize = single_file_href(sections);
 
     let mut linked_anchors = HashSet::new();
-    for section in &sections {
+    for section in sections {
         visit_inlines(&section.blocks, &mut |inline| {
             if let Inline::Link { href, .. } = inline {
-                let dest = localize_textpack_href(&links, href);
+                let dest = localize(href);
                 if let Some(anchor) = dest.strip_prefix('#') {
                     if !anchor.is_empty() {
                         linked_anchors.insert(anchor.to_string());
@@ -198,15 +130,11 @@ fn build_textpack_markdown(document: &Document, asset_map: &HashMap<String, Stri
             for section in sections {
                 *order += 1;
                 let cur = *order;
-                let label = if section.title.trim().is_empty() {
-                    format!("Section {}", cur)
-                } else {
-                    section.title.trim().to_string()
-                };
+                let label = section_label(section, cur);
                 out.push_str(&format!(
                     "{}- [{}](#section-{})\n",
                     "  ".repeat(depth),
-                    escape_text(&label),
+                    escape_text(label.trim()),
                     cur
                 ));
                 write_toc(&section.sections, depth + 1, order, out);
@@ -216,16 +144,12 @@ fn build_textpack_markdown(document: &Document, asset_map: &HashMap<String, Stri
         write_toc(&document.sections, 0, &mut toc_order, &mut out);
     }
 
-    for (section, order) in sections.into_iter().zip(SECTION_NUMBERS) {
-        let heading = if section.title.trim().is_empty() {
-            format!("Section {}", order)
-        } else {
-            section.title.trim().to_string()
-        };
+    for (section, order) in sections.iter().zip(SECTION_NUMBERS) {
+        let heading = section_label(section, order);
         out.push_str(&format!(
             "\n---\n\n## <a id=\"section-{}\"></a>{}\n",
             order,
-            escape_text(&heading)
+            escape_text(heading.trim())
         ));
 
         let mut credits = Vec::new();
@@ -253,9 +177,9 @@ fn build_textpack_markdown(document: &Document, asset_map: &HashMap<String, Stri
             ));
         }
 
-        let blocks = prepare_section_blocks(&section.blocks, order, asset_map);
+        let blocks = single_file_blocks(&section.blocks, order, Some(asset_map));
         let body = Markdown {
-            href: &|href| localize_textpack_href(&links, href),
+            href: &localize,
             linked_anchors: &linked_anchors,
         }
         .blocks(&blocks);
@@ -271,7 +195,7 @@ fn build_textpack_markdown(document: &Document, asset_map: &HashMap<String, Stri
 mod tests {
     use super::*;
     use rknit_api::contract::Memory;
-    use rknit_api::ir::{Asset, Attribution, Details, MimeType};
+    use rknit_api::ir::{Asset, Attribution, Block, BlockKind, Details, ImageSource, MimeType};
     use std::io::Read;
 
     #[test]

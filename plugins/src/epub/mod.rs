@@ -8,6 +8,7 @@ mod toc_ncx;
 mod test_fixtures;
 
 use crate::html::Html;
+use crate::sections::section_label;
 use chapter::chapter_xhtml;
 use content_opf::content_opf;
 use nav::nav_xhtml;
@@ -51,14 +52,6 @@ fn chapter_rel_path(display_order: u32) -> String {
     format!("{}/{}", TEXTS_FOLDER, chapter_file_name(display_order))
 }
 
-fn section_label(section: &Section, order: u32) -> String {
-    if section.title.trim().is_empty() {
-        format!("Section {}", order)
-    } else {
-        section.title.clone()
-    }
-}
-
 pub fn chapter_paths(document: &Document) -> Vec<String> {
     SECTION_NUMBERS
         .take(sections_in_order(document).len())
@@ -82,9 +75,10 @@ impl EpubPackage {
             output.write(&asset.path, &asset.data)?;
         }
 
-        let links = Links::new(document, |order, _| chapter_file_name(order));
+        let sections = sections_in_order(document);
+        let links = Links::from_sections(&sections, |order, _| chapter_file_name(order));
         let stylesheets = [format!("../{}", READER_CSS_PATH), format!("../{}", BOOK_CSS_PATH)];
-        for (section, order) in sections_in_order(document).into_iter().zip(SECTION_NUMBERS) {
+        for (section, order) in sections.iter().zip(SECTION_NUMBERS) {
             let file = chapter_file_name(order);
             let content = Html {
                 href: &|href| links.localize(href, &file),
@@ -107,7 +101,10 @@ impl EpubPackage {
             )?;
         }
 
-        output.write("content.opf", content_opf(document, self.cover.as_ref()).as_bytes())?;
+        output.write(
+            "content.opf",
+            content_opf(document, &sections, self.cover.as_ref()).as_bytes(),
+        )?;
         output.write(NAV_PATH, nav_xhtml(document).as_bytes())?;
         output.write(NCX_PATH, toc_ncx(document).as_bytes())
     }

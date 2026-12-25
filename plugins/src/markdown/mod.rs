@@ -1,27 +1,19 @@
+use crate::sections::{linked_anchors, section_label};
 mod content;
 
 pub use content::{code_span, escape_line_start, escape_text, fence, link_destination, Markdown};
 
 use rknit_api::contract::{
-    missing_page, published, sections_in_order, slug, source_host, visit_inlines, Links, Rendering, Result,
-    SECTION_NUMBERS,
+    missing_page, published, sections_in_order, slug, source_host, Links, Rendering, Result, SECTION_NUMBERS,
 };
-use rknit_api::ir::{Document, Inline, Missing, Section};
+use rknit_api::ir::{Document, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 const INDEX_FILE: &str = "README.md";
 
 fn link(text: &str, destination: &str) -> String {
     format!("[{}]({})", escape_text(text), link_destination(destination))
-}
-
-fn section_label(section: &Section, order: u32) -> String {
-    if section.title.trim().is_empty() {
-        format!("Section {}", order)
-    } else {
-        section.title.clone()
-    }
 }
 
 pub struct MarkdownFolder;
@@ -101,7 +93,10 @@ impl MarkdownFolder {
 }
 
 pub fn section_files(document: &Document) -> Vec<String> {
-    let sections = sections_in_order(document);
+    files_in_order(&sections_in_order(document))
+}
+
+fn files_in_order(sections: &[&Section]) -> Vec<String> {
     let digits = sections.len().to_string().len().max(2);
     sections
         .iter()
@@ -138,40 +133,18 @@ impl RendererPlugin for MarkdownFolder {
         output: &mut dyn RendererPluginOutput,
     ) -> Result<Rendering> {
         let sections = sections_in_order(document);
-        let files = section_files(document);
+        let files = files_in_order(&sections);
         let labels: Vec<String> = sections
             .iter()
             .zip(SECTION_NUMBERS)
             .map(|(section, order)| section_label(section, order))
             .collect();
-        let links = Links::new(document, |order, _| files[order as usize - 1].clone());
+        let links = crate::sections::file_links(&sections, &files);
 
-        let mut linked: HashMap<String, HashSet<String>> = HashMap::new();
-        for (section, file) in sections.iter().zip(&files) {
-            visit_inlines(&section.blocks, &mut |inline| {
-                if let Inline::Link { href, .. } = inline {
-                    let local = links.localize(href, file);
-                    if let Some((target, id)) = local.split_once('#') {
-                        if !id.is_empty() && !target.contains("://") {
-                            let target = if target.is_empty() { file.as_str() } else { target };
-                            linked.entry(target.to_string()).or_default().insert(id.to_string());
-                        }
-                    }
-                }
-            });
-        }
-
-        let none = HashSet::new();
+        let linked = linked_anchors(&sections, &links);
         for (i, (section, file)) in sections.iter().zip(&files).enumerate() {
             let failed = missing_page(document, section);
-            let mut markdown = self.section_file(
-                section,
-                &labels[i],
-                failed,
-                file,
-                &links,
-                linked.get(file).unwrap_or(&none),
-            );
+            let mut markdown = self.section_file(section, &labels[i], failed, file, &links, &linked[i]);
             let mut navigation = vec![];
             if let Some(previous) = i.checked_sub(1) {
                 navigation.push(link(format!("← {}", labels[previous]).as_str(), &files[previous]));

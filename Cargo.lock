@@ -1997,9 +1997,9 @@ dependencies = [
 
 [[package]]
 name = "readable-rs"
-version = "0.2.5"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d27b585dfeb96a8d15fe2bc19422dd2d0f1108f2cfb956b054be710003960818"
+checksum = "636a5ba4ff740353cb9e1439330fa9647b7795e6086486fc6949a92148fef40e"
 dependencies = [
  "bitflags",
  "html5ever",

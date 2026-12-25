@@ -134,28 +134,40 @@ pub fn published(section: &Section) -> Option<Published> {
     })
 }
 
-pub fn safe_export_stem(title: &str) -> String {
+fn clean_stem(title: &str, limit: usize, extra: &str) -> String {
     let mut cleaned = String::new();
-    let mut last_space = false;
+    let mut length = 0;
     for c in title.trim().chars() {
         let mapped = match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if extra.contains(c) => '-',
             c if c.is_control() => ' ',
             c => c,
         };
         if mapped.is_whitespace() {
-            if !cleaned.is_empty() && !last_space {
-                cleaned.push(' ');
-                last_space = true;
+            if cleaned.is_empty() || cleaned.ends_with(' ') {
+                continue;
             }
+            cleaned.push(' ');
         } else {
             cleaned.push(mapped);
-            last_space = false;
         }
-        if cleaned.chars().count() >= 80 {
+        length += 1;
+        if length == limit {
             break;
         }
     }
+    cleaned
+}
+
+pub fn safe_note_title(raw: &str, fallback: &str) -> String {
+    let cleaned = clean_stem(raw, 64, "#^[]");
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c == '-' || c.is_whitespace());
+    if trimmed.is_empty() { fallback } else { trimmed }.to_owned()
+}
+
+pub fn safe_export_stem(title: &str) -> String {
+    let cleaned = clean_stem(title, 80, "");
     let trimmed = cleaned.trim().trim_matches('.').trim();
     if trimmed.is_empty() {
         "Book".to_string()

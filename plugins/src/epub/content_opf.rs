@@ -1,7 +1,7 @@
 use super::{chapter_rel_path, BOOK_CSS_PATH, NAV_PATH, NCX_PATH, READER_CSS_PATH};
 use crate::html::escaped;
-use rknit_api::contract::{sections_in_order, visit_inlines, SECTION_NUMBERS};
-use rknit_api::ir::{Asset, Document, Inline};
+use rknit_api::contract::{visit_inlines, SECTION_NUMBERS};
+use rknit_api::ir::{Asset, Document, Inline, Section};
 
 struct ItemsStringContent {
     manifest_items_str: String,
@@ -12,11 +12,10 @@ const COVER_IMAGE_ID: &str = "cover-image";
 const XHTML_MEDIA_TYPE: &str = "application/xhtml+xml";
 const CSS_MEDIA_TYPE: &str = "text/css";
 
-fn get_items_strings(document: &Document, cover: Option<&Asset>) -> ItemsStringContent {
+fn get_items_strings(document: &Document, sections: &[&Section], cover: Option<&Asset>) -> ItemsStringContent {
     let mut manifest_items_str = String::new();
     let mut spine_items_str = String::new();
-    let sections = sections_in_order(document);
-    for (order, section) in SECTION_NUMBERS.zip(&sections) {
+    for (order, section) in SECTION_NUMBERS.zip(sections) {
         let mut has_math = false;
         visit_inlines(&section.blocks, &mut |inline| {
             has_math |= matches!(inline, Inline::Math { .. })
@@ -58,7 +57,7 @@ fn get_items_strings(document: &Document, cover: Option<&Asset>) -> ItemsStringC
     }
 }
 
-pub(crate) fn content_opf(document: &Document, cover: Option<&Asset>) -> String {
+pub(crate) fn content_opf(document: &Document, sections: &[&Section], cover: Option<&Asset>) -> String {
     let details = &document.details;
     let lang = if details.lang_code.is_empty() {
         "en"
@@ -87,7 +86,7 @@ pub(crate) fn content_opf(document: &Document, cover: Option<&Asset>) -> String 
         Some(_) => format!("    <meta name=\"cover\" content=\"{}\" />\n", COVER_IMAGE_ID),
         None => String::new(),
     };
-    let items = get_items_strings(document, cover);
+    let items = get_items_strings(document, sections, cover);
     format!(
         r###"<?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="{lang}">
@@ -120,11 +119,12 @@ pub(crate) fn content_opf(document: &Document, cover: Option<&Asset>) -> String 
 mod tests {
     use super::*;
     use crate::epub::test_fixtures::{test_cover, test_document};
+    use rknit_api::contract::sections_in_order;
 
     #[test]
     fn the_manifest_lists_every_file_and_the_spine_every_chapter() {
         let document = test_document();
-        let items_strings = get_items_strings(&document, Some(&test_cover()));
+        let items_strings = get_items_strings(&document, &sections_in_order(&document), Some(&test_cover()));
         assert_eq!(
             r#"
 	<item id="entry-1" href="Texts/file-1.html" media-type="application/xhtml+xml" />
@@ -155,7 +155,8 @@ mod tests {
 
     #[test]
     fn a_package_without_a_cover_names_none() {
-        let opf = content_opf(&test_document(), None);
+        let document = test_document();
+        let opf = content_opf(&document, &sections_in_order(&document), None);
         assert!(!opf.contains("cover"));
         assert!(opf.contains("<dc:language>En</dc:language>"));
     }

@@ -63,7 +63,7 @@ pub fn unwrap_missing_local_links(blocks: &mut [Block], source: &str) {
     let page = page_key(source);
     let anchors = anchors_in(blocks);
     let missing = |href: &str| href.contains('#') && page_key(href) == page && !anchors.contains(&fragment_id(href));
-    visit_runs_mut(blocks, &mut |run| unwrap_links(run, &missing));
+    visit_runs_mut(blocks, &mut |_| {}, &mut |run| unwrap_links(run, &missing));
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,9 +75,15 @@ pub struct Target {
 
 impl Links {
     pub fn new(document: &Document, file_of: impl Fn(u32, &Section) -> String) -> Links {
+        Self::from_sections(&sections_in_order(document), file_of)
+    }
+
+    /// Build a link index from sections already in reading order.
+    pub fn from_sections(sections: &[&Section], file_of: impl Fn(u32, &Section) -> String) -> Links {
         Links {
-            files: sections_in_order(document)
-                .into_iter()
+            files: sections
+                .iter()
+                .copied()
                 .zip(SECTION_NUMBERS)
                 .filter(|(section, _)| !section.attribution.source.is_empty())
                 .map(|(section, order)| {

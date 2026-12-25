@@ -105,22 +105,38 @@ pub(super) fn visit_content(blocks: &[Block], visit_block: &mut impl FnMut(&Bloc
 }
 
 pub fn visit_inlines_mut(blocks: &mut [Block], visit: &mut impl FnMut(&mut Inline)) {
-    visit_runs_mut(blocks, &mut |content| {
+    visit_content_mut(blocks, &mut |_| {}, visit);
+}
+
+/// Visit each block before descending into its nested blocks and inlines.
+pub fn visit_content_mut(
+    blocks: &mut [Block],
+    visit_block: &mut impl FnMut(&mut Block),
+    visit: &mut impl FnMut(&mut Inline),
+) {
+    visit_runs_mut(blocks, visit_block, &mut |content| {
         content.iter_mut().for_each(|inline| visit_inline_mut(inline, visit))
     });
 }
 
-pub(super) fn visit_runs_mut(blocks: &mut [Block], visit: &mut impl FnMut(&mut Vec<Inline>)) {
+pub(super) fn visit_runs_mut(
+    blocks: &mut [Block],
+    visit_block: &mut impl FnMut(&mut Block),
+    visit: &mut impl FnMut(&mut Vec<Inline>),
+) {
     for block in blocks {
+        visit_block(block);
         match &mut block.kind {
             BlockKind::Heading { content, .. } | BlockKind::Paragraph { content } => visit(content),
-            BlockKind::List { items, .. } => items.iter_mut().for_each(|item| visit_runs_mut(item, visit)),
-            BlockKind::Quote { blocks } => visit_runs_mut(blocks, visit),
+            BlockKind::List { items, .. } => items
+                .iter_mut()
+                .for_each(|item| visit_runs_mut(item, visit_block, visit)),
+            BlockKind::Quote { blocks } => visit_runs_mut(blocks, visit_block, visit),
             BlockKind::Definitions { entries } => {
                 for entry in entries {
                     match entry {
                         Definition::Term { content } => visit(content),
-                        Definition::Description { blocks } => visit_runs_mut(blocks, visit),
+                        Definition::Description { blocks } => visit_runs_mut(blocks, visit_block, visit),
                     }
                 }
             }

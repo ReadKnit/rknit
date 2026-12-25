@@ -1,7 +1,8 @@
+use super::{note_stems, safe_note_title};
 use crate::markdown::{escape_text, Markdown};
-use crate::pkb::obsidian::safe_note_title;
+use crate::sections::linked_anchors;
 use rknit_api::contract::{
-    missing_page, sections_in_order, visit_inlines, visit_inlines_mut, Links, Rendering, Result, SECTION_NUMBERS,
+    missing_page, sections_in_order, visit_inlines, visit_inlines_mut, Links, Rendering, Result,
 };
 use rknit_api::ir::{Block, BlockKind, Definition, Document, ImageSource, Inline, Missing, Section};
 use rknit_api::plugin::{CapabilitiesProvider, PluginMetadata, RendererPlugin, RendererPluginOutput};
@@ -189,9 +190,8 @@ fn plan_bullets<'b>(blocks: &'b [Block], base_depth: usize, pending: &mut Vec<St
 }
 
 struct LogseqSectionWriter<'a> {
-    current_file: &'a str,
     links: &'a Links,
-    page_names_by_file: &'a HashMap<String, String>,
+    page_names: &'a [String],
     anchor_uuids: &'a HashMap<(String, String), String>,
 }
 
@@ -215,28 +215,16 @@ impl LogseqSectionWriter<'_> {
     fn rewrite_links_for_logseq(&self, mut blocks: Vec<Block>, replacements: &mut Vec<(String, String)>) -> Vec<Block> {
         visit_inlines_mut(&mut blocks, &mut |inline| {
             if let Inline::Link { href, .. } = inline {
-                let local = self.links.localize(href, self.current_file);
-                if !local.contains("://") && !local.starts_with("mailto:") {
-                    let (target_file, frag) = match local.split_once('#') {
-                        Some((f, id)) => (
-                            if f.is_empty() { self.current_file } else { f },
-                            Some(id).filter(|s| !s.is_empty()),
-                        ),
-                        None => (local.as_str(), None),
-                    };
-                    let target = frag
-                        .and_then(|anchor| self.anchor_uuids.get(&(target_file.to_string(), anchor.to_string())))
-                        .map(|uuid| format!("(({}))", uuid))
-                        .or_else(|| {
-                            self.page_names_by_file
-                                .get(target_file)
-                                .map(|page_name| format!("[[{}]]", page_name))
-                        });
-                    if let Some(target) = target {
-                        let token = format!("logseq-ref-{}", replacements.len());
-                        replacements.push((token.clone(), target));
-                        *href = token;
-                    }
+                if let Some(target) = self.links.target(href) {
+                    let page = &self.page_names[target.order as usize - 1];
+                    let reference = target
+                        .id
+                        .and_then(|id| self.anchor_uuids.get(&(target.file, id)))
+                        .map(|uuid| format!("(({uuid}))"))
+                        .unwrap_or_else(|| format!("[[{page}]]"));
+                    let token = format!("logseq-ref-{}", replacements.len());
+                    replacements.push((token.clone(), reference));
+                    *href = token;
                 }
             }
         });
@@ -283,57 +271,14 @@ impl RendererPlugin for LogseqPages {
             document.identifier.trim()
         };
         let sections = sections_in_order(document);
-        let digits = sections.len().to_string().len().max(2);
-
-        let page_name_of = |order: u32, section: &Section| {
-            let sec = safe_note_title(&section.title, "Chapter");
-            format!("{}/{:0digits$} {}", book_name, order, sec, digits = digits)
-        };
-        let file_of = |order: u32, section: &Section| {
-            let sec = safe_note_title(&section.title, "Chapter");
-            format!("pages/{}___{:0digits$} {}.md", book_name, order, sec, digits = digits)
-        };
-
-        let page_names: Vec<String> = sections
-            .iter()
-            .zip(SECTION_NUMBERS)
-            .map(|(s, order)| page_name_of(order, s))
-            .collect();
-        let files: Vec<String> = sections
-            .iter()
-            .zip(SECTION_NUMBERS)
-            .map(|(s, order)| file_of(order, s))
-            .collect();
-        let page_names_by_file: HashMap<String, String> =
-            files.iter().cloned().zip(page_names.iter().cloned()).collect();
-
-        let links = Links::new(document, file_of);
-
-        let mut linked_by_file: HashMap<String, HashSet<String>> = HashMap::new();
-        for (section, file) in sections.iter().zip(&files) {
-            visit_inlines(&section.blocks, &mut |inline| {
-                if let Inline::Link { href, .. } = inline {
-                    let local = links.localize(href, file);
-                    if !local.contains("://") && !local.starts_with("mailto:") {
-                        if let Some((target, id)) = local.split_once('#') {
-                            if !id.is_empty() {
-                                let target_file = if target.is_empty() { file.as_str() } else { target };
-                                linked_by_file
-                                    .entry(target_file.to_string())
-                                    .or_default()
-                                    .insert(id.to_string());
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
-        let empty_set = HashSet::new();
+        let (page_names, files): (Vec<_>, Vec<_>) = note_stems(&sections)
+            .map(|stem| (format!("{book_name}/{stem}"), format!("pages/{book_name}___{stem}.md")))
+            .unzip();
+        let links = crate::sections::file_links(&sections, &files);
+        let linked = linked_anchors(&sections, &links);
         let mut anchor_uuids: HashMap<(String, String), String> = HashMap::new();
         let mut plans: Vec<Vec<Bullet>> = Vec::with_capacity(sections.len());
-        for (section, file) in sections.iter().zip(&files) {
-            let linked = linked_by_file.get(file).unwrap_or(&empty_set);
+        for ((section, file), linked) in sections.iter().zip(&files).zip(&linked) {
             let mut bullets = Vec::new();
             plan_bullets(&section.blocks, 0, &mut Vec::new(), &mut bullets);
             for bullet in &mut bullets {
@@ -428,9 +373,8 @@ impl RendererPlugin for LogseqPages {
             }
 
             let writer = LogseqSectionWriter {
-                current_file: file,
                 links: &links,
-                page_names_by_file: &page_names_by_file,
+                page_names: &page_names,
                 anchor_uuids: &anchor_uuids,
             };
             writer.write_bullets(&plans[idx], &mut bullets);

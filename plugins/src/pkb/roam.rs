@@ -1,5 +1,5 @@
+use super::{note_stems, safe_note_title};
 use crate::markdown::fence;
-use crate::pkb::obsidian::safe_note_title;
 use rknit_api::contract::{
     inlines_text, missing_page, safe_export_stem, sections_in_order, visit_inlines, Error, Links, Rendering, Result,
     SECTION_NUMBERS,
@@ -135,7 +135,7 @@ struct RoamSectionBuilder<'a> {
     file_key: &'a str,
     timestamp: i64,
     links: &'a Links,
-    titles_by_file: &'a HashMap<String, String>,
+    page_titles: &'a [String],
     anchor_to_uid: &'a HashMap<(String, String), String>,
     block_uids: &'a [String],
     cursor: usize,
@@ -356,42 +356,19 @@ impl RoamSectionBuilder<'_> {
                         continue;
                     }
                     let label = inlines_text(content).trim().to_string();
-                    let local = self.links.localize(href, self.file_key);
-                    if !local.contains("://") && !local.starts_with("mailto:") {
-                        let (target_file, frag) = match local.split_once('#') {
-                            Some((f, id)) => (
-                                if f.is_empty() { self.file_key } else { f },
-                                Some(id).filter(|s| !s.is_empty()),
-                            ),
-                            None => (local.as_str(), None),
-                        };
-                        if let Some(anchor) = frag {
-                            if let Some(target_uid) =
-                                self.anchor_to_uid.get(&(target_file.to_string(), anchor.to_string()))
-                            {
-                                if label.is_empty() {
-                                    out.push_str(&format!("(({}))", target_uid));
-                                } else {
-                                    out.push_str(&format!("[{}]((({})))", label, target_uid));
-                                }
-                                continue;
-                            }
+                    if let Some(target) = self.links.target(href) {
+                        let title = &self.page_titles[target.order as usize - 1];
+                        let uid = target.id.and_then(|id| self.anchor_to_uid.get(&(target.file, id)));
+                        match uid {
+                            Some(uid) if label.is_empty() => out.push_str(&format!("(({uid}))")),
+                            Some(uid) => out.push_str(&format!("[{label}]((({uid})))")),
+                            None if label.is_empty() || label == *title => out.push_str(&format!("[[{title}]]")),
+                            None => out.push_str(&format!("[{label}]([[{title}]])")),
                         }
-                        if let Some(page_title) = self.titles_by_file.get(target_file) {
-                            if label.is_empty() || label == *page_title {
-                                out.push_str(&format!("[[{}]]", page_title));
-                            } else {
-                                out.push_str(&format!("[{}]([[{}]])", label, page_title));
-                            }
-                            continue;
-                        }
-                    }
-                    let display = if label.is_empty() {
-                        href.as_str()
                     } else {
-                        label.as_str()
-                    };
-                    out.push_str(&format!("[{}]({})", display, local));
+                        let display = if label.is_empty() { href } else { &label };
+                        out.push_str(&format!("[{display}]({href})"));
+                    }
                 }
                 Inline::Image { source, alt } => match source {
                     ImageSource::Asset { .. } => out.push_str(alt.trim()),
@@ -438,28 +415,14 @@ impl RendererPlugin for RoamJson {
         };
         let timestamp = epoch_ms_of(document.date);
         let sections = sections_in_order(document);
-        let digits = sections.len().to_string().len().max(2);
-
-        let file_key_of = |order: u32, _: &Section| format!("sec-{}", order);
-        let page_title_of = |order: u32, section: &Section| {
-            let sec = safe_note_title(&section.title, "Chapter");
-            format!("{}/{:0digits$} {}", book_title, order, sec, digits = digits)
-        };
-
-        let file_keys: Vec<String> = sections
-            .iter()
-            .zip(SECTION_NUMBERS)
-            .map(|(s, order)| file_key_of(order, s))
+        let file_keys: Vec<_> = SECTION_NUMBERS
+            .take(sections.len())
+            .map(|order| format!("sec-{order}"))
             .collect();
-        let page_titles: Vec<String> = sections
-            .iter()
-            .zip(SECTION_NUMBERS)
-            .map(|(s, order)| page_title_of(order, s))
+        let page_titles: Vec<_> = note_stems(&sections)
+            .map(|stem| format!("{book_title}/{stem}"))
             .collect();
-        let titles_by_file: HashMap<String, String> =
-            file_keys.iter().cloned().zip(page_titles.iter().cloned()).collect();
-
-        let links = Links::new(document, file_key_of);
+        let links = crate::sections::file_links(&sections, &file_keys);
 
         let mut anchor_to_uid: HashMap<(String, String), String> = HashMap::new();
         let mut planned_uids: Vec<Vec<String>> = Vec::with_capacity(sections.len());
@@ -593,7 +556,7 @@ impl RendererPlugin for RoamJson {
                 file_key,
                 timestamp,
                 links: &links,
-                titles_by_file: &titles_by_file,
+                page_titles: &page_titles,
                 anchor_to_uid: &anchor_to_uid,
                 block_uids: &planned_uids[idx],
                 cursor: 0,
