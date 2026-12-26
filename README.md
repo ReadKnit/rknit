@@ -9,9 +9,7 @@ ReadKnit turns web pages into offline books and structured exports. It discovers
 - **Knowledge bases:** Obsidian/Foam vault, TextPack, Logseq graph, Roam Research JSON, and Notion archive
 - **Cloud docs:** Single-file HTML for Google Docs and Confluence
 
-<p align="center"><img src="docs/rknit.gif" width="880" alt="rknit discovers a book's table of contents, fetches 111 pages, exports EPUB and Markdown, and searches the book"></p>
-
-The demo above fetches [The Rust Programming Language](https://doc.rust-lang.org/book/) (dual-licensed under MIT and Apache 2.0), with download time sped up.
+<p align="center"><img src="docs/rknit.gif" width="880" alt="Save the ten-page Night Sky Field Guide, search for meteor showers and export EPUB, Markdown and JSONL. Connect an AI assistant through the read-only MCP server."></p>
 
 This repository contains the core Rust engine crates and the `rknit` CLI / MCP server.
 
@@ -38,15 +36,16 @@ On Linux, an existing library at the old macOS-style path still takes precedence
 export READKNIT_LIBRARY=~/books.sqlite
 ```
 
-Discover a table of contents, fetch a book, and export it using the book ID printed by `fetch` (`1` below):
+Replace the demo address with a page from your site. Run `toc` to find the table of contents, then pass its number to `fetch`. Use the book ID printed by `fetch` for `export` (here, `1`).
 
 ```bash
-rknit toc https://doc.rust-lang.org/book/
-rknit fetch --toc 1 https://doc.rust-lang.org/book/
-rknit export 1 --epub rust-book.epub
+site=http://atlas.example/night-sky/
+rknit toc "$site"
+rknit fetch --toc 1 "$site"
+rknit export 1 --epub sky.epub
 ```
 
-If your installed version needs a separate contents page, use `https://doc.rust-lang.org/book/toc.html` for both commands.
+If the site has a separate contents page, try that URL for both commands.
 
 Run `rknit help` for all commands (`list`, `show`, `search`, `read`, `edit`, `delete`, `tokenizers`, `retry`, `refetch`, `mcp`, `share`, `browser-host`) and `rknit help export` for all ten export formats. See [rknit/README.md](rknit/README.md) for command details and MCP client setup.
 
